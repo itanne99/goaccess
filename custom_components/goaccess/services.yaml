@@ -1,0 +1,358 @@
+open_gate:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        text:
+    control_id:
+      required: false
+      example: "2n:123"
+      selector:
+        text:
+    name:
+      required: false
+      example: "Main Gate"
+      selector:
+        text:
+
+add_visitor:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        text:
+    household_id:
+      required: false
+      selector:
+        text:
+    name:
+      required: true
+      example: "Jane Doe"
+      selector:
+        text:
+    visitor_type_id:
+      required: false
+      selector:
+        text:
+    validity:
+      required: false
+      default: "Temporary"
+      selector:
+        select:
+          options:
+            - "Temporary"
+            - "Permanent"
+            - "Annual"
+    start_date:
+      required: false
+      example: "2026-12-04T08:00:00"
+      selector:
+        text:
+    end_date:
+      required: false
+      example: "2026-12-04T20:00:00"
+      selector:
+        text:
+    license_plate:
+      required: false
+      example: "ABC1234"
+      selector:
+        text:
+    associated_plates:
+      required: false
+      selector:
+        object:
+    weekdays:
+      required: false
+      selector:
+        select:
+          multiple: true
+          options:
+            - "MO"
+            - "TU"
+            - "WE"
+            - "TH"
+            - "FR"
+            - "SA"
+            - "SU"
+    notes:
+      required: false
+      selector:
+        text:
+    email:
+      required: false
+      selector:
+        text:
+          type: email
+    phone:
+      required: false
+      selector:
+        text:
+
+update_visitor:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        text:
+    visitor_id:
+      required: true
+      selector:
+        text:
+    name:
+      required: false
+      selector:
+        text:
+    start_date:
+      required: false
+      selector:
+        text:
+    end_date:
+      required: false
+      selector:
+        text:
+    license_plate:
+      required: false
+      selector:
+        text:
+    weekdays:
+      required: false
+      selector:
+        select:
+          multiple: true
+          options:
+            - "MO"
+            - "TU"
+            - "WE"
+            - "TH"
+            - "FR"
+            - "SA"
+            - "SU"
+    notes:
+      required: false
+      selector:
+        text:
+    archive:
+      required: false
+      selector:
+        boolean:
+
+remove_visitor:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        text:
+    visitor_id:
+      required: true
+      selector:
+        text:
+
+get_visitor_pass:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        text:
+    visitor_id:
+      required: true
+      selector:
+        text:
+
+add_safelist:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        text:
+    household_id:
+      required: false
+      selector:
+        text:
+    guest_name:
+      required: true
+      example: "Delivery Driver"
+      selector:
+        text:
+    date:
+      required: true
+      example: "2026-12-04"
+      selector:
+        text:
+    license_plate:
+      required: false
+      selector:
+        text:
+    make:
+      required: false
+      selector:
+        text:
+    model:
+      required: false
+      selector:
+        text:
+    color:
+      required: false
+      selector:
+        text:
+
+add_household_event:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        text:
+    household_id:
+      required: false
+      selector:
+        text:
+    name:
+      required: true
+      example: "Birthday Party"
+      selector:
+        text:
+    start_date:
+      required: true
+      example: "2026-12-10T17:00:00"
+      selector:
+        text:
+    end_date:
+      required: true
+      example: "2026-12-10T23:00:00"
+      selector:
+        text:
+    description:
+      required: false
+      selector:
+        text:
+    location:
+      required: false
+      selector:
+        text:
+
+upload_event_visitors:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        text:
+    event_id:
+      required: true
+      selector:
+        text:
+    visitors:
+      required: true
+      selector:
+        object:
+
+create_service_request:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        text:
+    household_id:
+      required: false
+      selector:
+        text:
+    title:
+      required: true
+      selector:
+        text:
+    description:
+      required: true
+      selector:
+        text:
+          multiline: true
+    location:
+      required: false
+      selector:
+        text:
+
+create_homewatch:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        text:
+    household_id:
+      required: false
+      selector:
+        text:
+    start_date:
+      required: true
+      example: "2026-12-20"
+      selector:
+        text:
+    end_date:
+      required: true
+      example: "2026-12-28"
+      selector:
+        text:
+    notes:
+      required: true
+      example: "Out of town for holidays"
+      selector:
+        text:
+
+book_amenity:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        text:
+    household_id:
+      required: false
+      selector:
+        text:
+    amenity_id:
+      required: true
+      selector:
+        text:
+    start_time:
+      required: true
+      example: "2026-12-05T10:00:00"
+      selector:
+        text:
+    end_time:
+      required: true
+      example: "2026-12-05T11:00:00"
+      selector:
+        text:
+    notes:
+      required: false
+      selector:
+        text:
+
+get_access_logs:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        text:
+    household_id:
+      required: false
+      selector:
+        text:
+    page:
+      required: false
+      default: 1
+      selector:
+        number:
+          min: 1
+          mode: box
+    limit:
+      required: false
+      default: 25
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+
+refresh:
+  fields:
+    entry_id:
+      required: false
+      selector:
+        text:

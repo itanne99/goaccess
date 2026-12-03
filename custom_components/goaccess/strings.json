@@ -1,0 +1,373 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sign in to GoAccess",
+        "description": "Choose how you want to authenticate with your GoAccess account.",
+        "menu_options": {
+          "password": "Email & Password",
+          "otp_email": "Email One-Time Code"
+        }
+      },
+      "password": {
+        "title": "GoAccess Email & Password",
+        "description": "Enter your GoAccess account credentials.",
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        }
+      },
+      "otp_email": {
+        "title": "Send One-Time Sign-In Code",
+        "description": "Enter your GoAccess email address to receive a 6-digit login code.",
+        "data": {
+          "email": "Email"
+        }
+      },
+      "otp_verify": {
+        "title": "Enter Verification Code",
+        "description": "Enter the 6-digit code sent to {email}.",
+        "data": {
+          "code": "Verification code"
+        }
+      },
+      "households": {
+        "title": "Select Households",
+        "description": "Choose which households to include in Home Assistant.",
+        "data": {
+          "households": "Households"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate GoAccess",
+        "description": "Your GoAccess session has expired. Choose a sign-in method to reconnect.",
+        "menu_options": {
+          "password": "Email & Password",
+          "otp_email": "Email One-Time Code"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure GoAccess",
+        "description": "Sign in again to update credentials or household selection.",
+        "menu_options": {
+          "password": "Email & Password",
+          "otp_email": "Email One-Time Code"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid email or password.",
+      "invalid_otp": "Invalid or expired verification code.",
+      "otp_send_failed": "Could not send a verification code to that email address.",
+      "cannot_connect": "Unable to connect to GoAccess servers.",
+      "no_households_selected": "Select at least one household.",
+      "unknown": "Unexpected error."
+    },
+    "abort": {
+      "already_configured": "This GoAccess account is already configured.",
+      "wrong_account": "The signed-in account does not match this configuration entry."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "GoAccess Options",
+        "data": {
+          "scan_interval": "Polling interval",
+          "enable_access_logs": "Poll household access logs & fire entry events",
+          "enable_community_data": "Poll community calendar, bookings, posts, and service requests"
+        }
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "open_gate": {
+        "name": "Open gate"
+      },
+      "refresh_access_pass": {
+        "name": "Refresh digital access pass"
+      },
+      "sync_now": {
+        "name": "Sync now"
+      }
+    },
+    "sensor": {
+      "active_visitors": {
+        "name": "Active visitors"
+      },
+      "last_access": {
+        "name": "Last access"
+      },
+      "vehicles": {
+        "name": "Vehicles"
+      },
+      "household_events": {
+        "name": "Household events"
+      },
+      "safelists": {
+        "name": "Safelist entries"
+      },
+      "pets": {
+        "name": "Pets"
+      },
+      "unpaid_citations": {
+        "name": "Unpaid citations"
+      },
+      "access_pass": {
+        "name": "Resident access pass"
+      },
+      "open_service_requests": {
+        "name": "Open service requests"
+      },
+      "community_posts": {
+        "name": "Community posts"
+      },
+      "amenity_bookings": {
+        "name": "Amenity bookings"
+      },
+      "onsite_vehicles": {
+        "name": "Onsite vehicles"
+      }
+    },
+    "binary_sensor": {
+      "homewatch_active": {
+        "name": "Homewatch active"
+      },
+      "unread_payments": {
+        "name": "Unread payment notices"
+      },
+      "intercom_eligible": {
+        "name": "Intercom eligible"
+      }
+    },
+    "switch": {
+      "guest_arrival_email": {
+        "name": "Guest arrival email notifications"
+      },
+      "guest_arrival_sms": {
+        "name": "Guest arrival SMS notifications"
+      },
+      "guest_arrival_push": {
+        "name": "Guest arrival push notifications"
+      }
+    },
+    "event": {
+      "access_event": {
+        "name": "Access activity",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "visitor_entry": "Visitor entry",
+              "resident_entry": "Resident entry",
+              "amenity_access": "Amenity access",
+              "access_denied": "Access denied",
+              "access_event": "Access event"
+            }
+          }
+        }
+      }
+    },
+    "calendar": {
+      "community_calendar": {
+        "name": "Community & household calendar"
+      }
+    }
+  },
+  "services": {
+    "open_gate": {
+      "name": "Open gate or amenity",
+      "description": "Remotely open a GoAccess gate, amenity access point, or PDK device.",
+      "fields": {
+        "entry_id": {
+          "name": "Config entry ID",
+          "description": "Optional GoAccess config entry ID if multiple accounts are configured."
+        },
+        "control_id": {
+          "name": "Control ID",
+          "description": "Control ID from the gate button attributes (e.g. 2n:123, amenity:45, pdk:67)."
+        },
+        "name": {
+          "name": "Control name",
+          "description": "Exact name of the gate or amenity to open."
+        }
+      }
+    },
+    "add_visitor": {
+      "name": "Add visitor pass",
+      "description": "Create a temporary, permanent, or annual visitor pass for a household.",
+      "fields": {
+        "entry_id": {
+          "name": "Config entry ID",
+          "description": "Optional GoAccess config entry ID."
+        },
+        "household_id": {
+          "name": "Household ID",
+          "description": "Target household ID (optional when only one household exists)."
+        },
+        "name": {
+          "name": "Visitor name",
+          "description": "Full name of the guest or vendor."
+        },
+        "visitor_type_id": {
+          "name": "Visitor type ID",
+          "description": "Optional visitor type ID configured by the community."
+        },
+        "validity": {
+          "name": "Validity",
+          "description": "Pass validity type (Temporary, Permanent, or Annual)."
+        },
+        "start_date": {
+          "name": "Start date/time",
+          "description": "ISO date or datetime for temporary passes."
+        },
+        "end_date": {
+          "name": "End date/time",
+          "description": "ISO date or datetime for temporary passes."
+        },
+        "license_plate": {
+          "name": "License plate",
+          "description": "Primary guest license plate."
+        },
+        "associated_plates": {
+          "name": "Additional license plates",
+          "description": "Optional list of secondary license plates."
+        },
+        "weekdays": {
+          "name": "Allowed weekdays",
+          "description": "Optional list of allowed weekdays (MO-SU)."
+        },
+        "notes": {
+          "name": "Notes",
+          "description": "Optional gatehouse notes."
+        },
+        "email": {
+          "name": "Email",
+          "description": "Optional guest email address."
+        },
+        "phone": {
+          "name": "Phone",
+          "description": "Optional guest phone number."
+        }
+      }
+    },
+    "update_visitor": {
+      "name": "Update visitor pass",
+      "description": "Modify an existing visitor pass.",
+      "fields": {
+        "entry_id": { "name": "Config entry ID" },
+        "visitor_id": { "name": "Visitor ID" },
+        "name": { "name": "Visitor name" },
+        "start_date": { "name": "Start date/time" },
+        "end_date": { "name": "End date/time" },
+        "license_plate": { "name": "License plate" },
+        "weekdays": { "name": "Allowed weekdays" },
+        "notes": { "name": "Notes" },
+        "archive": { "name": "Archive pass" }
+      }
+    },
+    "remove_visitor": {
+      "name": "Remove visitor pass",
+      "description": "Archive (revoke) an existing visitor pass.",
+      "fields": {
+        "entry_id": { "name": "Config entry ID" },
+        "visitor_id": { "name": "Visitor ID" }
+      }
+    },
+    "get_visitor_pass": {
+      "name": "Get visitor digital pass",
+      "description": "Retrieve public QR pass metadata and shareable pass URL for a visitor.",
+      "fields": {
+        "entry_id": { "name": "Config entry ID" },
+        "visitor_id": { "name": "Visitor ID" }
+      }
+    },
+    "add_safelist": {
+      "name": "Add safelist entry",
+      "description": "Add a single-day guest or delivery entry to the household safelist.",
+      "fields": {
+        "entry_id": { "name": "Config entry ID" },
+        "household_id": { "name": "Household ID" },
+        "guest_name": { "name": "Guest name" },
+        "date": { "name": "Date" },
+        "license_plate": { "name": "License plate" },
+        "make": { "name": "Vehicle make" },
+        "model": { "name": "Vehicle model" },
+        "color": { "name": "Vehicle color" }
+      }
+    },
+    "add_household_event": {
+      "name": "Create household event",
+      "description": "Create a multi-guest household event.",
+      "fields": {
+        "entry_id": { "name": "Config entry ID" },
+        "household_id": { "name": "Household ID" },
+        "name": { "name": "Event name" },
+        "start_date": { "name": "Start date/time" },
+        "end_date": { "name": "End date/time" },
+        "description": { "name": "Description" },
+        "location": { "name": "Location" }
+      }
+    },
+    "upload_event_visitors": {
+      "name": "Upload event visitors",
+      "description": "Bulk upload a guest list to an existing household event.",
+      "fields": {
+        "entry_id": { "name": "Config entry ID" },
+        "event_id": { "name": "Event ID" },
+        "visitors": { "name": "Visitors list" }
+      }
+    },
+    "create_service_request": {
+      "name": "Create service request",
+      "description": "Submit a community maintenance or service request.",
+      "fields": {
+        "entry_id": { "name": "Config entry ID" },
+        "household_id": { "name": "Household ID" },
+        "title": { "name": "Title" },
+        "description": { "name": "Description" },
+        "location": { "name": "Location" }
+      }
+    },
+    "create_homewatch": {
+      "name": "Create homewatch notice",
+      "description": "Register an out-of-town / homewatch notice for your household.",
+      "fields": {
+        "entry_id": { "name": "Config entry ID" },
+        "household_id": { "name": "Household ID" },
+        "start_date": { "name": "Start date" },
+        "end_date": { "name": "End date" },
+        "notes": { "name": "Notes" }
+      }
+    },
+    "book_amenity": {
+      "name": "Book amenity",
+      "description": "Reserve a community amenity time slot.",
+      "fields": {
+        "entry_id": { "name": "Config entry ID" },
+        "household_id": { "name": "Household ID" },
+        "amenity_id": { "name": "Amenity ID" },
+        "start_time": { "name": "Start time" },
+        "end_time": { "name": "End time" },
+        "notes": { "name": "Notes" }
+      }
+    },
+    "get_access_logs": {
+      "name": "Get household access logs",
+      "description": "Fetch paginated gate and amenity access logs for a household.",
+      "fields": {
+        "entry_id": { "name": "Config entry ID" },
+        "household_id": { "name": "Household ID" },
+        "page": { "name": "Page" },
+        "limit": { "name": "Limit" }
+      }
+    },
+    "refresh": {
+      "name": "Refresh data",
+      "description": "Trigger an immediate GoAccess poll.",
+      "fields": {
+        "entry_id": { "name": "Config entry ID" }
+      }
+    }
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "entity": {
+    "button": {
+      "open_gate": {
+        "default": "mdi:gate-open"
+      },
+      "refresh_access_pass": {
+        "default": "mdi:qrcode-scan"
+      },
+      "sync_now": {
+        "default": "mdi:refresh"
+      }
+    },
+    "sensor": {
+      "active_visitors": {
+        "default": "mdi:account-group"
+      },
+      "last_access": {
+        "default": "mdi:badge-account-horizontal"
+      },
+      "vehicles": {
+        "default": "mdi:car-multiple"
+      },
+      "household_events": {
+        "default": "mdi:party-popper"
+      },
+      "safelists": {
+        "default": "mdi:clipboard-check-outline"
+      },
+      "pets": {
+        "default": "mdi:paw"
+      },
+      "unpaid_citations": {
+        "default": "mdi:receipt-text-clock"
+      },
+      "access_pass": {
+        "default": "mdi:qrcode"
+      },
+      "open_service_requests": {
+        "default": "mdi:wrench-clock"
+      },
+      "community_posts": {
+        "default": "mdi:bulletin-board"
+      },
+      "amenity_bookings": {
+        "default": "mdi:calendar-check"
+      },
+      "onsite_vehicles": {
+        "default": "mdi:car-info"
+      }
+    },
+    "binary_sensor": {
+      "homewatch_active": {
+        "default": "mdi:home-alert"
+      },
+      "unread_payments": {
+        "default": "mdi:cash-clock"
+      },
+      "intercom_eligible": {
+        "default": "mdi:phone-voip"
+      }
+    },
+    "switch": {
+      "guest_arrival_email": {
+        "default": "mdi:email-fast"
+      },
+      "guest_arrival_sms": {
+        "default": "mdi:message-text"
+      },
+      "guest_arrival_push": {
+        "default": "mdi:bell-ring"
+      }
+    },
+    "event": {
+      "access_event": {
+        "default": "mdi:gate"
+      }
+    },
+    "calendar": {
+      "community_calendar": {
+        "default": "mdi:calendar"
+      }
+    }
+  }
+}

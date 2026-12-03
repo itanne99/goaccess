@@ -1,0 +1,506 @@
+"""DataUpdateCoordinator for GoAccess."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Coroutine
+from datetime import datetime, timedelta
+import logging
+from typing import Any, TypeVar
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .api import (
+    GoAccessApiError,
+    GoAccessAuthError,
+    GoAccessClient,
+    GoAccessConnectionError,
+    GoAccessNotFoundError,
+    GoAccessPermissionError,
+)
+from .const import (
+    ACCESS_LOG_PAGE_LIMIT,
+    CONF_COMMUNITY_ID,
+    CONF_ENABLE_ACCESS_LOGS,
+    CONF_ENABLE_COMMUNITY_DATA,
+    CONF_HOUSEHOLDS,
+    CONF_SCAN_INTERVAL,
+    CONF_USER_ID,
+    DEFAULT_ENABLE_ACCESS_LOGS,
+    DEFAULT_ENABLE_COMMUNITY_DATA,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    EVENT_ACCESS_LOG,
+)
+from .models import (
+    GoAccessData,
+    HouseholdSnapshot,
+    access_log_unique_id,
+    build_openable_controls,
+    can_use_resident_amenity_control,
+    classify_access_log_event,
+    diff_new_access_logs,
+    filter_active_visitors,
+    get_zoneinfo,
+)
+
+_LOGGER = logging.getLogger(__name__)
+_T = TypeVar("_T")
+
+type GoAccessConfigEntry = ConfigEntry[GoAccessCoordinator]
+
+
+class GoAccessCoordinator(DataUpdateCoordinator[GoAccessData]):
+    """Coordinate polling and event dispatch for a GoAccess community account."""
+
+    config_entry: GoAccessConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: GoAccessConfigEntry,
+        client: GoAccessClient,
+    ) -> None:
+        self.client = client
+        self._user_id: str | None = entry.data.get(CONF_USER_ID)
+        self._community_id: str | None = entry.data.get(CONF_COMMUNITY_ID)
+        self._selected_households: set[str] = {
+            str(hid) for hid in (entry.data.get(CONF_HOUSEHOLDS) or [])
+        }
+        self._seen_log_ids: dict[str, set[str]] = {}
+        self._seeded_logs: set[str] = set()
+        self._access_pass_cache: dict[str, dict[str, Any]] = {}
+        self._log_listeners: dict[str, list[Callable[[str, dict[str, Any]], None]]] = {}
+
+        scan_interval = int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=f"{DOMAIN}_{entry.entry_id}",
+            update_interval=timedelta(seconds=scan_interval),
+        )
+
+    @property
+    def enable_access_logs(self) -> bool:
+        """Return whether household access log polling is enabled."""
+        return bool(
+            self.config_entry.options.get(
+                CONF_ENABLE_ACCESS_LOGS, DEFAULT_ENABLE_ACCESS_LOGS
+            )
+        )
+
+    @property
+    def enable_community_data(self) -> bool:
+        """Return whether community-wide data (calendar, posts, requests) is polled."""
+        return bool(
+            self.config_entry.options.get(
+                CONF_ENABLE_COMMUNITY_DATA, DEFAULT_ENABLE_COMMUNITY_DATA
+            )
+        )
+
+    @callback
+    def register_access_log_listener(
+        self,
+        household_id: str,
+        listener: Callable[[str, dict[str, Any]], None],
+    ) -> Callable[[], None]:
+        """Register a listener for newly arrived household access log entries."""
+        hid = str(household_id)
+        self._log_listeners.setdefault(hid, []).append(listener)
+
+        def _remove() -> None:
+            listeners = self._log_listeners.get(hid)
+            if listeners and listener in listeners:
+                listeners.remove(listener)
+
+        return _remove
+
+    async def _optional(
+        self,
+        coro: Coroutine[Any, Any, _T],
+        default: _T,
+        label: str,
+    ) -> _T:
+        """Execute an optional API call, ignoring 403/404 or feature-disabled errors."""
+        try:
+            return await coro
+        except GoAccessAuthError:
+            raise
+        except (GoAccessPermissionError, GoAccessNotFoundError) as err:
+            _LOGGER.debug("Skipping optional endpoint %s: %s", label, err)
+            return default
+        except GoAccessApiError as err:
+            _LOGGER.debug("Optional endpoint %s returned error: %s", label, err)
+            return default
+
+    async def async_refresh_access_pass(self, household_id: str) -> dict[str, Any]:
+        """Fetch and cache the resident digital QR access pass for a household."""
+        uid = self.data.user.get("id") if self.data else self._user_id
+        result = await self.client.async_get_resident_access_pass(
+            household_id,
+            user_id=str(uid) if uid else None,
+        )
+        self._access_pass_cache[str(household_id)] = result
+        if self.data and str(household_id) in self.data.households:
+            self.data.households[str(household_id)].access_pass = result
+            self.async_set_updated_data(self.data)
+        return result
+
+    async def _async_update_data(self) -> GoAccessData:
+        """Fetch user, resident, community, household, and feature-gated resources."""
+        try:
+            if not self._user_id:
+                token = await self.client.async_refresh_session(force=False)
+                self._user_id = token.user_id
+
+            user = await self.client.async_get_user(self._user_id)
+            if not user:
+                raise UpdateFailed("GoAccess user profile returned empty response")
+
+            self._user_id = str(user.get("id") or self._user_id or "")
+            community_id = str(
+                user.get("community_id") or self._community_id or ""
+            )
+            if not community_id:
+                raise UpdateFailed("No community_id associated with this GoAccess account")
+            self._community_id = community_id
+            self.client.community_id = community_id
+
+            is_admin = user.get("role") == "admin"
+            has_resident = user.get("resident_id") is not None
+
+            resident: dict[str, Any] | None = None
+            if has_resident:
+                resident = await self._optional(
+                    self.client.async_get_resident(self._user_id),
+                    {},
+                    "resident",
+                )
+
+            community = await self.client.async_get_community(community_id)
+            community_name = str(community.get("name") or f"Community {community_id}")
+            tz_name = str(community.get("timezone") or "UTC")
+            features = dict(community.get("features") or {})
+
+            # Determine households visible to this account
+            raw_households: dict[str, dict[str, Any]] = {}
+            for hh in (resident or {}).get("household_info") or []:
+                if isinstance(hh, dict) and hh.get("id") is not None:
+                    raw_households[str(hh["id"])] = hh
+            for hh in user.get("household_info") or []:
+                if isinstance(hh, dict) and hh.get("id") is not None:
+                    raw_households.setdefault(str(hh["id"]), hh)
+
+            if is_admin and not raw_households:
+                admin_hhs = await self._optional(
+                    self.client.async_get_households(),
+                    [],
+                    "admin_households",
+                )
+                for hh in admin_hhs:
+                    if isinstance(hh, dict) and hh.get("id") is not None:
+                        raw_households[str(hh["id"])] = hh
+
+            if self._selected_households:
+                target_ids = [
+                    hid for hid in raw_households if hid in self._selected_households
+                ] or list(raw_households)
+            else:
+                target_ids = list(raw_households)
+
+            # Enrich each household (live GET when allowed)
+            enriched_households: dict[str, dict[str, Any]] = {}
+            for hid in target_ids:
+                base = raw_households[hid]
+                detail = await self._optional(
+                    self.client.async_get_household(hid),
+                    {},
+                    f"household:{hid}",
+                )
+                merged = {**base, **{k: v for k, v in detail.items() if v is not None}}
+                enriched_households[hid] = merged
+
+            # Visitor types & remote access controls
+            visitor_types = await self._optional(
+                self.client.async_get_visitor_types(community_id),
+                [],
+                "visitor_types",
+            )
+
+            can_amenity = is_admin or can_use_resident_amenity_control(
+                community, resident
+            )
+            resident_gates: list[dict[str, Any]] = []
+            access_groups: list[dict[str, Any]] = []
+            access_group_devices: list[dict[str, Any]] = []
+            if can_amenity:
+                resident_gates = await self._optional(
+                    self.client.async_get_resident_gates(community_id),
+                    [],
+                    "resident_gates",
+                )
+                access_groups = await self._optional(
+                    self.client.async_get_access_groups(),
+                    [],
+                    "access_groups",
+                )
+                access_group_devices = await self._optional(
+                    self.client.async_get_access_group_devices(),
+                    [],
+                    "access_group_devices",
+                )
+
+            openable_controls = build_openable_controls(
+                user=user,
+                resident=resident,
+                community=community,
+                resident_gates=resident_gates,
+                access_groups=access_groups,
+                access_group_devices=access_group_devices,
+            )
+
+            # Intercom eligibility
+            intercom_eligible = False
+            if features.get("enable_voip_calls"):
+                elig = await self._optional(
+                    self.client.async_get_intercom_eligibility(),
+                    {},
+                    "intercom_eligibility",
+                )
+                intercom_eligible = bool(elig.get("enabled"))
+
+            # Banned visitors & homewatch & household events (global or filtered by household)
+            banned_all: list[dict[str, Any]] = []
+            if features.get("enable_banned_visitors"):
+                banned_all = await self._optional(
+                    self.client.async_get_banned_visitors(),
+                    [],
+                    "banned_visitors",
+                )
+
+            homewatch_all: list[dict[str, Any]] = []
+            if not features.get("disable_resident_out_of_town"):
+                homewatch_all = await self._optional(
+                    self.client.async_get_homewatch(),
+                    [],
+                    "homewatch",
+                )
+
+            household_events_all: list[dict[str, Any]] = []
+            if features.get("enable_household_events"):
+                household_events_all = await self._optional(
+                    self.client.async_get_household_events(),
+                    [],
+                    "household_events",
+                )
+
+            # Community-wide resources (gated by option + community feature flags)
+            service_requests: list[dict[str, Any]] = []
+            posts: list[dict[str, Any]] = []
+            amenity_bookings: list[dict[str, Any]] = []
+            calendar_events: list[dict[str, Any]] = []
+            onsite_vehicles: list[dict[str, Any]] = []
+
+            if self.enable_community_data:
+                if features.get("enable_service_requests"):
+                    service_requests = await self._optional(
+                        self.client.async_get_service_requests(community_id=community_id),
+                        [],
+                        "service_requests",
+                    )
+                if features.get("enable_community_marketplace"):
+                    posts = await self._optional(
+                        self.client.async_get_posts(community_id),
+                        [],
+                        "posts",
+                    )
+                if features.get("enable_amenities") or features.get("enable_tennis"):
+                    amenity_bookings = await self._optional(
+                        self.client.async_get_amenity_bookings(),
+                        [],
+                        "amenity_bookings",
+                    )
+                if features.get("enable_calendar"):
+                    tz = get_zoneinfo(tz_name)
+                    now_local = datetime.now(tz)
+                    month_cur = now_local.strftime("%Y-%m")
+                    next_month_dt = (now_local.replace(day=28) + timedelta(days=4))
+                    month_next = next_month_dt.strftime("%Y-%m")
+                    ev_cur = await self._optional(
+                        self.client.async_get_calendar_events(month_cur),
+                        [],
+                        f"calendar:{month_cur}",
+                    )
+                    ev_next = await self._optional(
+                        self.client.async_get_calendar_events(month_next),
+                        [],
+                        f"calendar:{month_next}",
+                    )
+                    seen_ev: set[str] = set()
+                    for ev in [*ev_cur, *ev_next]:
+                        eid = str(ev.get("id") or f"{ev.get('title')}:{ev.get('start_date')}")
+                        if eid not in seen_ev:
+                            seen_ev.add(eid)
+                            calendar_events.append(ev)
+                if features.get("enable_onsite_tracking") and is_admin:
+                    onsite_vehicles = await self._optional(
+                        self.client.async_get_onsite_vehicles(),
+                        [],
+                        "onsite_vehicles",
+                    )
+
+            # Build per-household snapshots
+            tz_now = datetime.now(get_zoneinfo(tz_name))
+            households: dict[str, HouseholdSnapshot] = {}
+            for hid, hh in enriched_households.items():
+                visitors = [
+                    v for v in (hh.get("visitor_info") or []) if isinstance(v, dict)
+                ]
+                active_visitors = filter_active_visitors(visitors, tz_now)
+
+                safelists: list[dict[str, Any]] = []
+                if features.get("enable_safelist"):
+                    safelists = await self._optional(
+                        self.client.async_get_household_safelists(hid),
+                        [],
+                        f"safelists:{hid}",
+                    )
+
+                access_logs: list[dict[str, Any]] = []
+                if self.enable_access_logs and not features.get("disable_resident_access_logs"):
+                    log_resp = await self._optional(
+                        self.client.async_get_household_access_logs(
+                            hid,
+                            page=1,
+                            limit=ACCESS_LOG_PAGE_LIMIT,
+                            resident_endpoint=not is_admin,
+                        ),
+                        {"data": []},
+                        f"access_logs:{hid}",
+                    )
+                    raw_logs = log_resp.get("data")
+                    if isinstance(raw_logs, list):
+                        access_logs = [row for row in raw_logs if isinstance(row, dict)]
+
+                payments = await self._optional(
+                    self.client.async_get_resident_payments(hid),
+                    [],
+                    f"payments:{hid}",
+                )
+
+                hh_banned = [
+                    b for b in banned_all
+                    if isinstance(b, dict) and (b.get("household_id") is None or str(b.get("household_id")) == hid)
+                ]
+                hh_homewatch = [
+                    hw for hw in homewatch_all
+                    if isinstance(hw, dict) and str(hw.get("household_id", "")) == hid
+                ]
+                hh_events = [
+                    ev for ev in (hh.get("household_events") or household_events_all)
+                    if isinstance(ev, dict) and (ev.get("household_id") is None or str(ev.get("household_id")) == hid)
+                ]
+
+                lot_num = hh.get("lot_number")
+                address = str(hh.get("address") or "")
+                hh_name = address or (f"Lot {lot_num}" if lot_num else f"Household {hid}")
+
+                households[hid] = HouseholdSnapshot(
+                    household_id=hid,
+                    name=hh_name,
+                    address=address,
+                    lot_number=str(lot_num) if lot_num is not None else None,
+                    is_tenant=bool(hh.get("is_tenant") or (resident or {}).get("is_tenant")),
+                    raw=hh,
+                    visitors=visitors,
+                    active_visitors=active_visitors,
+                    banned_visitors=hh_banned,
+                    vehicles=[v for v in (hh.get("vehicles") or []) if isinstance(v, dict) and not v.get("archive")],
+                    pets=[p for p in (hh.get("pet_info") or []) if isinstance(p, dict) and not p.get("archive")],
+                    fobs=[f for f in (hh.get("fobs") or []) if isinstance(f, dict) and not f.get("archive")],
+                    leases=[l for l in (hh.get("leases") or []) if isinstance(l, dict)],
+                    residents=[r for r in (hh.get("user_info") or []) if isinstance(r, dict) and not r.get("archive")],
+                    access_logs=access_logs,
+                    safelists=safelists,
+                    homewatch=hh_homewatch,
+                    household_events=hh_events,
+                    payments=payments,
+                    access_pass=self._access_pass_cache.get(hid),
+                )
+                self._process_new_access_logs(hid, hh_name, access_logs)
+
+            return GoAccessData(
+                user=user,
+                resident=resident,
+                community=community,
+                community_id=community_id,
+                community_name=community_name,
+                timezone=tz_name,
+                features=features,
+                is_admin=is_admin,
+                households=households,
+                openable_controls=openable_controls,
+                visitor_types=visitor_types,
+                intercom_eligible=intercom_eligible,
+                service_requests=service_requests,
+                posts=posts,
+                amenity_bookings=amenity_bookings,
+                calendar_events=calendar_events,
+                onsite_vehicles=onsite_vehicles,
+            )
+
+        except GoAccessAuthError as err:
+            raise ConfigEntryAuthFailed(f"GoAccess authentication failed: {err}") from err
+        except GoAccessConnectionError as err:
+            raise UpdateFailed(f"Unable to reach GoAccess: {err}") from err
+        except GoAccessApiError as err:
+            raise UpdateFailed(f"GoAccess API error: {err}") from err
+
+    @callback
+    def _process_new_access_logs(
+        self,
+        household_id: str,
+        household_name: str,
+        access_logs: list[dict[str, Any]],
+    ) -> None:
+        """Seed or diff household access logs and fire HA bus & EventEntity notifications."""
+        if household_id not in self._seeded_logs:
+            self._seen_log_ids[household_id] = {
+                access_log_unique_id(row) for row in access_logs
+            }
+            self._seeded_logs.add(household_id)
+            return
+
+        seen = self._seen_log_ids.setdefault(household_id, set())
+        new_rows = diff_new_access_logs(seen, access_logs)
+        if not new_rows:
+            return
+
+        listeners = list(self._log_listeners.get(household_id, []))
+        for row in new_rows:
+            seen.add(access_log_unique_id(row))
+            event_type = classify_access_log_event(row)
+            payload = {
+                "household_id": household_id,
+                "household_name": household_name,
+                "event_type": event_type,
+                "log_id": row.get("id"),
+                "guest_name": row.get("guest_name") or row.get("visitor_name"),
+                "resident_name": row.get("resident_name"),
+                "gate_name": row.get("gate_name") or row.get("amenity_name"),
+                "license_plate": row.get("license_plate"),
+                "status": row.get("status"),
+                "created_at": row.get("created_at") or row.get("date_time"),
+            }
+            self.hass.bus.async_fire(EVENT_ACCESS_LOG, payload)
+            for listener in listeners:
+                listener(event_type, payload)
+
+        # Bound seen ID cache size
+        if len(seen) > 500:
+            self._seen_log_ids[household_id] = {
+                access_log_unique_id(row) for row in access_logs
+            }
