@@ -72,6 +72,52 @@ class GoAccessData:
     onsite_vehicles: list[dict[str, Any]] = field(default_factory=list)
 
 
+def resolve_community_id(
+    user: dict[str, Any],
+    resident: dict[str, Any] | None = None,
+    selected_household_id: str | None = None,
+) -> str | None:
+    """Resolve the active community_id for an admin or resident account.
+
+    Mirrors AuthContext Oc(): non-admin residents derive community_id from their
+    selected/default household in resident.household_info, falling back to
+    user.community_id or any household entry with community_id.
+    """
+    is_admin = user.get("role") == "admin"
+    households = [
+        hh
+        for hh in ((resident or {}).get("household_info") or [])
+        if isinstance(hh, dict)
+    ]
+
+    if not is_admin and households:
+        default_hid = (resident or {}).get("default_household_id")
+        chosen = None
+        if selected_household_id is not None:
+            chosen = next(
+                (hh for hh in households if str(hh.get("id")) == str(selected_household_id)),
+                None,
+            )
+        if chosen is None and default_hid is not None:
+            chosen = next(
+                (hh for hh in households if str(hh.get("id")) == str(default_hid)),
+                None,
+            )
+        if chosen is None:
+            chosen = households[0]
+        if chosen.get("community_id") is not None:
+            return str(chosen["community_id"])
+
+    if user.get("community_id") is not None:
+        return str(user["community_id"])
+
+    for hh in [*households, *(user.get("household_info") or [])]:
+        if isinstance(hh, dict) and hh.get("community_id") is not None:
+            return str(hh["community_id"])
+
+    return None
+
+
 def get_zoneinfo(tz_name: str | None) -> ZoneInfo:
     """Return a ZoneInfo for the community timezone, defaulting to UTC."""
     if tz_name:

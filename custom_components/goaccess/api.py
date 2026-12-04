@@ -278,6 +278,28 @@ class GoAccessClient:
             return code, message
         return f"http/{status}", f"Request failed ({status})"
 
+    @staticmethod
+    def _unwrap_inner(payload: Any) -> Any:
+        """Unwrap an inner Supabase `{data, error}` envelope if present."""
+        if isinstance(payload, dict):
+            if payload.get("error"):
+                err_val = payload["error"]
+                if isinstance(err_val, dict):
+                    raise GoAccessApiError(
+                        str(err_val.get("message") or err_val),
+                        code=str(err_val.get("code") or "supabase/error"),
+                    )
+                raise GoAccessApiError(str(err_val))
+            if "data" in payload and set(payload.keys()) <= {
+                "data",
+                "error",
+                "count",
+                "status",
+                "statusText",
+            }:
+                return payload["data"]
+        return payload
+
     async def _request(
         self,
         method: str,
@@ -287,6 +309,7 @@ class GoAccessClient:
         params: dict[str, Any] | None = None,
         community_id: str | None = None,
         unwrap_data: bool = True,
+        unwrap_inner: bool = True,
         retry_on_auth: bool = True,
     ) -> Any:
         token = await self._ensure_access_token()
@@ -344,6 +367,7 @@ class GoAccessClient:
                                 params=params,
                                 community_id=community_id,
                                 unwrap_data=unwrap_data,
+                                unwrap_inner=unwrap_inner,
                                 retry_on_auth=False,
                             )
                         raise GoAccessAuthError(message, code=code, status=resp.status)
@@ -359,8 +383,8 @@ class GoAccessClient:
                     if body.get("error"):
                         code, message = self._extract_error(body, resp.status)
                         raise GoAccessApiError(message, code=code, status=resp.status)
-                    if "data" in body:
-                        return body["data"]
+                    result = body["data"] if "data" in body else body
+                    return self._unwrap_inner(result) if unwrap_inner else result
                 return body
         except (aiohttp.ClientError, TimeoutError) as err:
             raise GoAccessConnectionError(f"Network error contacting GoAccess: {err}") from err
@@ -608,7 +632,8 @@ class GoAccessClient:
             "GET",
             f"api/v1/access_logs/household/{household_id}{suffix}",
             params=params,
-            unwrap_data=False,
+            unwrap_data=True,
+            unwrap_inner=False,
         )
         return data if isinstance(data, dict) else {"data": []}
 
@@ -775,7 +800,8 @@ class GoAccessClient:
             "api/v1/service-requests",
             params=params,
             community_id=cid,
-            unwrap_data=False,
+            unwrap_data=True,
+            unwrap_inner=False,
         )
         if isinstance(body, dict):
             if isinstance(body.get("requests"), list):
@@ -841,7 +867,8 @@ class GoAccessClient:
             "GET",
             "api/v1/onsite-vehicles",
             params=params,
-            unwrap_data=False,
+            unwrap_data=True,
+            unwrap_inner=False,
         )
         if isinstance(body, dict):
             if isinstance(body.get("data"), list):

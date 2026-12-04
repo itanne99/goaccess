@@ -242,6 +242,84 @@ class TestGoAccessAuthAndClient(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(api.GoAccessNotFoundError):
             await client.async_get_homewatch()
 
+    async def test_double_wrapped_supabase_and_paginated_responses(self) -> None:
+        session = _FakeSession(
+            [
+                # Double-wrapped Supabase response for user (resident has no user.community_id)
+                _FakeResponse(
+                    200,
+                    {
+                        "status": "success",
+                        "data": {
+                            "data": {"id": "u-res", "resident_id": "r-1", "role": "resident"},
+                            "error": None,
+                        },
+                    },
+                ),
+                # Double-wrapped Supabase response for resident
+                _FakeResponse(
+                    200,
+                    {
+                        "status": "success",
+                        "data": {
+                            "data": {
+                                "id": "r-1",
+                                "default_household_id": 200,
+                                "household_info": [
+                                    {"id": 100, "community_id": 11, "address": "100 Oak"},
+                                    {"id": 200, "community_id": 22, "address": "200 Pine"},
+                                ],
+                            },
+                            "error": None,
+                        },
+                    },
+                ),
+                # Double-wrapped community
+                _FakeResponse(
+                    200,
+                    {
+                        "status": "success",
+                        "data": {"data": {"id": 22, "name": "Pine Estates"}, "error": None},
+                    },
+                ),
+                # Single-wrapped resident gates list
+                _FakeResponse(
+                    200,
+                    {"status": "success", "data": [{"id": "g1", "name": "West Gate"}]},
+                ),
+                # Paginated household access logs
+                _FakeResponse(
+                    200,
+                    {
+                        "status": "success",
+                        "data": {"data": [{"id": 501, "status": "granted"}], "total_items": 1},
+                    },
+                ),
+            ]
+        )
+        client = api.GoAccessClient(
+            session=session,  # type: ignore[arg-type]
+            refresh_token="rt",
+            access_token="jwt",
+            expires_at=time.time() + 3600,
+        )
+        user = await client.async_get_user("u-res")
+        self.assertEqual(user["resident_id"], "r-1")
+        resident = await client.async_get_resident("u-res")
+        cid = models.resolve_community_id(user, resident)
+        self.assertEqual(cid, "22")
+        client.community_id = cid
+
+        community = await client.async_get_community(cid)
+        self.assertEqual(community["name"], "Pine Estates")
+
+        gates = await client.async_get_resident_gates(cid)
+        self.assertEqual(gates, [{"id": "g1", "name": "West Gate"}])
+
+        logs = await client.async_get_household_access_logs("200")
+        self.assertEqual(logs["total_items"], 1)
+        self.assertEqual(logs["data"], [{"id": 501, "status": "granted"}])
+
 
 class TestGoAccessModels(unittest.TestCase):
     """Test feature-gating, visitor filtering, log diffing, and calendar normalization."""
@@ -425,6 +503,22 @@ class TestGoAccessModels(unittest.TestCase):
         # All-day event preserves date and extends end by +1 day
         self.assertEqual(items[2]["start"], date(2026, 12, 15))
         self.assertEqual(items[2]["end"], date(2026, 12, 16))
+
+    def test_resolve_community_id_variants(self) -> None:
+        # Resident prefers selected -> default_household_id -> first household -> user.community_id
+        user = {"id": "u1", "role": "resident", "resident_id": "r1", "community_id": 99}
+        resident = {
+            "default_household_id": 20,
+            "household_info": [
+                {"id": 10, "community_id": 101},
+                {"id": 20, "community_id": 202},
+            ],
+        }
+        self.assertEqual(models.resolve_community_id(user, resident), "202")
+        self.assertEqual(models.resolve_community_id(user, resident, "10"), "101")
+        # Admin uses user.community_id directly
+        admin = {"id": "a1", "role": "admin", "community_id": 55}
+        self.assertEqual(models.resolve_community_id(admin, resident), "55")
 
 
 if __name__ == "__main__":

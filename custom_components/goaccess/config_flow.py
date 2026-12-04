@@ -30,6 +30,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .api import GoAccessApiError, GoAccessAuthError, GoAccessClient, GoAccessConnectionError
+from .models import resolve_community_id
 from .const import (
     CONF_COMMUNITY_ID,
     CONF_EMAIL,
@@ -94,7 +95,8 @@ class GoAccessConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self._async_after_login(client, email, token.refresh_token, token.user_id)
             except GoAccessAuthError:
                 errors["base"] = "invalid_auth"
-            except GoAccessConnectionError:
+            except GoAccessConnectionError as err:
+                _LOGGER.warning("GoAccess connection error during login: %s", err)
                 errors["base"] = "cannot_connect"
             except GoAccessApiError as err:
                 _LOGGER.warning("GoAccess API error during login: %s", err)
@@ -133,7 +135,8 @@ class GoAccessConfigFlow(ConfigFlow, domain=DOMAIN):
                 await client.async_send_otp(email)
             except GoAccessAuthError:
                 errors["base"] = "otp_send_failed"
-            except GoAccessConnectionError:
+            except GoAccessConnectionError as err:
+                _LOGGER.warning("GoAccess connection error requesting OTP: %s", err)
                 errors["base"] = "cannot_connect"
             except Exception:
                 _LOGGER.exception("Unexpected error requesting GoAccess OTP")
@@ -170,7 +173,8 @@ class GoAccessConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             except GoAccessAuthError:
                 errors["base"] = "invalid_otp"
-            except GoAccessConnectionError:
+            except GoAccessConnectionError as err:
+                _LOGGER.warning("GoAccess connection error verifying OTP: %s", err)
                 errors["base"] = "cannot_connect"
             except GoAccessApiError as err:
                 _LOGGER.warning("GoAccess API error verifying OTP: %s", err)
@@ -202,23 +206,25 @@ class GoAccessConfigFlow(ConfigFlow, domain=DOMAIN):
         """Load user, resident, community, and households after authentication."""
         user = await client.async_get_user(user_id)
         resolved_uid = str(user.get("id") or user_id or "")
-        community_id = str(user.get("community_id") or "")
+
+        resident: dict[str, Any] | None = None
+        households_map: dict[str, dict[str, Any]] = {}
+        if user.get("resident_id") is not None or user.get("community_id") is None:
+            try:
+                resident = await client.async_get_resident(resolved_uid)
+                for hh in resident.get("household_info") or []:
+                    if isinstance(hh, dict) and hh.get("id") is not None:
+                        households_map[str(hh["id"])] = hh
+            except GoAccessApiError as err:
+                _LOGGER.debug("Skipping resident lookup during login: %s", err)
+
+        community_id = resolve_community_id(user, resident)
         if not community_id:
             raise GoAccessApiError("No community assigned to this account")
 
         client.community_id = community_id
         community = await client.async_get_community(community_id)
         community_name = str(community.get("name") or f"GoAccess ({community_id})")
-
-        households_map: dict[str, dict[str, Any]] = {}
-        if user.get("resident_id") is not None:
-            try:
-                resident = await client.async_get_resident(resolved_uid)
-                for hh in resident.get("household_info") or []:
-                    if isinstance(hh, dict) and hh.get("id") is not None:
-                        households_map[str(hh["id"])] = hh
-            except GoAccessApiError:
-                pass
 
         for hh in user.get("household_info") or []:
             if isinstance(hh, dict) and hh.get("id") is not None:

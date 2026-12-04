@@ -44,6 +44,7 @@ from .models import (
     diff_new_access_logs,
     filter_active_visitors,
     get_zoneinfo,
+    resolve_community_id,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -161,24 +162,31 @@ class GoAccessCoordinator(DataUpdateCoordinator[GoAccessData]):
                 raise UpdateFailed("GoAccess user profile returned empty response")
 
             self._user_id = str(user.get("id") or self._user_id or "")
-            community_id = str(
-                user.get("community_id") or self._community_id or ""
-            )
-            if not community_id:
-                raise UpdateFailed("No community_id associated with this GoAccess account")
-            self._community_id = community_id
-            self.client.community_id = community_id
-
             is_admin = user.get("role") == "admin"
             has_resident = user.get("resident_id") is not None
 
             resident: dict[str, Any] | None = None
-            if has_resident:
+            if has_resident or user.get("community_id") is None:
                 resident = await self._optional(
                     self.client.async_get_resident(self._user_id),
                     {},
                     "resident",
                 )
+
+            preferred_hid = (
+                next(iter(self._selected_households))
+                if len(self._selected_households) == 1
+                else None
+            )
+            community_id = str(
+                resolve_community_id(user, resident, preferred_hid)
+                or self._community_id
+                or ""
+            )
+            if not community_id:
+                raise UpdateFailed("No community_id associated with this GoAccess account")
+            self._community_id = community_id
+            self.client.community_id = community_id
 
             community = await self.client.async_get_community(community_id)
             community_name = str(community.get("name") or f"Community {community_id}")
