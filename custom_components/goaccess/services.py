@@ -329,7 +329,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
                 hid,
                 page=page,
                 limit=limit,
-                resident_endpoint=not coord.data.is_admin,
+                resident_endpoint=False,
             )
         except GoAccessApiError as err:
             raise HomeAssistantError(f"Failed to fetch access logs: {err}") from err

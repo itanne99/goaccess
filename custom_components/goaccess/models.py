@@ -399,10 +399,64 @@ def access_log_unique_id(log_entry: dict[str, Any]) -> str:
     """Derive a stable identifier for an access log row."""
     if log_entry.get("id") is not None:
         return str(log_entry["id"])
+    fields = extract_access_log_fields(log_entry)
     return "|".join(
-        str(log_entry.get(k) or "")
-        for k in ("created_at", "date_time", "gate_name", "guest_name", "visitor_name", "license_plate", "status")
+        str(val or "")
+        for val in (
+            fields["timestamp"],
+            fields["gate"],
+            fields["person"],
+            fields["plate"],
+            log_entry.get("status"),
+        )
     )
+
+
+def _clean_str(value: Any) -> str | None:
+    if isinstance(value, str):
+        text = value.strip()
+        return text or None
+    return None
+
+
+def extract_access_log_fields(log_entry: dict[str, Any]) -> dict[str, Any]:
+    """Normalize person, company, gate, plate, and timestamp across log schemas."""
+    person = (
+        _clean_str(log_entry.get("user_name"))
+        or _clean_str(log_entry.get("person"))
+        or _clean_str(log_entry.get("guest_name"))
+        or _clean_str(log_entry.get("visitor_name"))
+        or _clean_str(log_entry.get("resident_name"))
+    )
+    company = _clean_str(log_entry.get("vendor_v2_name")) or _clean_str(
+        log_entry.get("company")
+    )
+    gate = (
+        _clean_str(log_entry.get("gate_name"))
+        or _clean_str(log_entry.get("device_name"))
+        or _clean_str(log_entry.get("amenity_name"))
+    )
+    vehicle = log_entry.get("vehicle")
+    plate = _clean_str(log_entry.get("license_plate")) or _clean_str(
+        log_entry.get("plate")
+    )
+    if not plate and isinstance(vehicle, dict):
+        plate = _clean_str(vehicle.get("plate")) or _clean_str(
+            vehicle.get("license_plate")
+        )
+    elif not plate and isinstance(vehicle, str):
+        plate = _clean_str(vehicle)
+
+    timestamp = log_entry.get("created_at") or log_entry.get("date_time")
+    return {
+        "person": person,
+        "company": company,
+        "gate": gate,
+        "plate": plate,
+        "timestamp": timestamp,
+        "accessor_type": _clean_str(log_entry.get("accessor_type")),
+        "source": _clean_str(log_entry.get("_source")),
+    }
 
 
 def classify_access_log_event(log_entry: dict[str, Any]) -> str:
@@ -410,17 +464,75 @@ def classify_access_log_event(log_entry: dict[str, Any]) -> str:
     status = str(log_entry.get("status") or "").strip().lower()
     if status in {"denied", "rejected", "blocked", "ban", "banned"}:
         return "access_denied"
-    if log_entry.get("amenity_id") is not None or log_entry.get("amenity_name"):
+    if log_entry.get("amenity_id") is not None or (
+        log_entry.get("amenity_name") and log_entry.get("visitor_id") is None
+    ):
         return "amenity_access"
+
+    source = str(log_entry.get("_source") or "").strip().lower()
+    log_id = str(log_entry.get("id") or "")
+    created_by = str(log_entry.get("created_by") or "").strip().upper()
+    accessor_type = str(log_entry.get("accessor_type") or "").strip().lower()
+
     if (
-        log_entry.get("visitor_id") is not None
+        source == "resident_device"
+        or log_id.startswith("pdk-")
+        or created_by == "PDK"
+        or accessor_type in {"resident", "tenant"}
+        or log_entry.get("resident_id") is not None
+        or log_entry.get("resident_name")
+    ):
+        return "resident_entry"
+
+    if (
+        source == "household"
+        or log_entry.get("visitor_id") is not None
+        or log_entry.get("vendor_v2_id") is not None
+        or log_entry.get("vendor_v2_name")
+        or log_entry.get("company")
+        or log_entry.get("user_name")
         or log_entry.get("guest_name")
         or log_entry.get("visitor_name")
+        or accessor_type in {"visitor", "guest", "vendor", "contractor", "delivery"}
     ):
         return "visitor_entry"
-    if log_entry.get("resident_id") is not None or log_entry.get("resident_name"):
-        return "resident_entry"
+
     return "access_event"
+
+
+def merge_access_logs(
+    visitor_logs: list[dict[str, Any]] | None,
+    resident_logs: list[dict[str, Any]] | None,
+    *,
+    limit: int = 25,
+) -> list[dict[str, Any]]:
+    """Merge household gate logs and resident device logs, newest first."""
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for source_name, rows in (
+        ("household", visitor_logs or []),
+        ("resident_device", resident_logs or []),
+    ):
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            item = dict(row)
+            item.setdefault("_source", source_name)
+            uid = access_log_unique_id(item)
+            if uid in seen:
+                continue
+            seen.add(uid)
+            merged.append(item)
+
+    min_dt = datetime.min.replace(tzinfo=UTC)
+
+    def _sort_ts(row: dict[str, Any]) -> datetime:
+        ts = parse_datetime(row.get("created_at") or row.get("date_time"))
+        return ts.astimezone(UTC) if ts is not None else min_dt
+
+    merged.sort(key=_sort_ts, reverse=True)
+    return merged[:limit]
 
 
 def diff_new_access_logs(

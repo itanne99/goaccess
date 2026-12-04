@@ -12,7 +12,13 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import GoAccessConfigEntry, GoAccessCoordinator
 from .entity import GoAccessHouseholdEntity, GoAccessHubEntity
-from .models import GoAccessData, HouseholdSnapshot, visitor_public_pass_url
+from .models import (
+    GoAccessData,
+    HouseholdSnapshot,
+    classify_access_log_event,
+    extract_access_log_fields,
+    visitor_public_pass_url,
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -37,8 +43,9 @@ def _last_access_value(hh: HouseholdSnapshot) -> str | None:
     if not hh.access_logs:
         return None
     latest = hh.access_logs[0]
-    person = latest.get("guest_name") or latest.get("visitor_name") or latest.get("resident_name")
-    gate = latest.get("gate_name") or latest.get("amenity_name")
+    fields = extract_access_log_fields(latest)
+    person = fields["person"] or fields["company"]
+    gate = fields["gate"]
     if person and gate:
         return f"{person} @ {gate}"
     return str(person or gate or latest.get("status") or "Access")
@@ -48,19 +55,25 @@ def _last_access_attrs(hh: HouseholdSnapshot) -> dict[str, Any]:
     if not hh.access_logs:
         return {"recent_logs": []}
     latest = hh.access_logs[0]
-    return {
-        "latest_log": latest,
-        "recent_logs": [
+    recent: list[dict[str, Any]] = []
+    for row in hh.access_logs[:15]:
+        fields = extract_access_log_fields(row)
+        recent.append(
             {
                 "id": row.get("id"),
-                "person": row.get("guest_name") or row.get("visitor_name") or row.get("resident_name"),
-                "gate": row.get("gate_name") or row.get("amenity_name"),
-                "plate": row.get("license_plate"),
+                "person": fields["person"],
+                "company": fields["company"],
+                "gate": fields["gate"],
+                "plate": fields["plate"],
+                "event_type": classify_access_log_event(row),
                 "status": row.get("status"),
-                "created_at": row.get("created_at") or row.get("date_time"),
+                "created_at": fields["timestamp"],
+                "source": fields["source"],
             }
-            for row in hh.access_logs[:15]
-        ],
+        )
+    return {
+        "latest_log": latest,
+        "recent_logs": recent,
     }
 
 
@@ -106,7 +119,6 @@ HOUSEHOLD_SENSORS: tuple[HouseholdSensorDescription, ...] = (
         translation_key="last_access",
         value_fn=_last_access_value,
         attrs_fn=_last_access_attrs,
-        feature_check=lambda f: not f.get("disable_resident_access_logs"),
     ),
     HouseholdSensorDescription(
         key="vehicles",

@@ -621,7 +621,7 @@ class GoAccessClient:
         *,
         page: int = 1,
         limit: int = ACCESS_LOG_PAGE_LIMIT,
-        resident_endpoint: bool = True,
+        resident_endpoint: bool = False,
     ) -> dict[str, Any]:
         """Fetch paginated household access logs."""
         suffix = "/resident" if resident_endpoint else ""

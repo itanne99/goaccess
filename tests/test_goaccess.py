@@ -319,6 +319,10 @@ class TestGoAccessAuthAndClient(unittest.IsolatedAsyncioTestCase):
         logs = await client.async_get_household_access_logs("200")
         self.assertEqual(logs["total_items"], 1)
         self.assertEqual(logs["data"], [{"id": 501, "status": "granted"}])
+        log_url = session.calls[4]["url"]
+        self.assertIn("api/v1/access_logs/household/200?", log_url)
+        self.assertNotIn("/resident", log_url)
+        self.assertIn("include_total=1", log_url)
 
 
 class TestGoAccessModels(unittest.TestCase):
@@ -519,6 +523,57 @@ class TestGoAccessModels(unittest.TestCase):
         # Admin uses user.community_id directly
         admin = {"id": "a1", "role": "admin", "community_id": 55}
         self.assertEqual(models.resolve_community_id(admin, resident), "55")
+
+    def test_extract_and_classify_real_visitor_and_pdk_logs(self) -> None:
+        visitor_gate_log = {
+            "id": 9001,
+            "visitor_id": 44,
+            "user_name": "Jane Doe",
+            "vendor_v2_name": "Acme Pool Service",
+            "gate_name": "Main Gate",
+            "accessor_type": "Vendor",
+            "vehicle": {"plate": "ABC1234"},
+            "created_at": "2026-12-04T16:15:00Z",
+            "status": "granted",
+        }
+        v_fields = models.extract_access_log_fields(visitor_gate_log)
+        self.assertEqual(v_fields["person"], "Jane Doe")
+        self.assertEqual(v_fields["company"], "Acme Pool Service")
+        self.assertEqual(v_fields["gate"], "Main Gate")
+        self.assertEqual(v_fields["plate"], "ABC1234")
+        self.assertEqual(v_fields["timestamp"], "2026-12-04T16:15:00Z")
+        self.assertEqual(models.classify_access_log_event(visitor_gate_log), "visitor_entry")
+
+        pdk_resident_log = {
+            "id": "pdk-77ebe1c7-150d-4f90-8500-8feb07e65ed3",
+            "date_time": "2026-12-04T01:30:51.111Z",
+            "person": "Alexa White",
+            "vehicle": None,
+            "device_name": "Fitness Court",
+            "status": "Access",
+            "created_by": "PDK",
+        }
+        r_fields = models.extract_access_log_fields(pdk_resident_log)
+        self.assertEqual(r_fields["person"], "Alexa White")
+        self.assertEqual(r_fields["gate"], "Fitness Court")
+        self.assertEqual(r_fields["timestamp"], "2026-12-04T01:30:51.111Z")
+        self.assertEqual(models.classify_access_log_event(pdk_resident_log), "resident_entry")
+
+    def test_merge_access_logs_dedup_and_sort(self) -> None:
+        visitor_rows = [
+            {"id": 10, "user_name": "Older Guest", "created_at": "2026-12-04T10:00:00Z"},
+            {"id": 12, "user_name": "Newest Guest", "created_at": "2026-12-04T18:00:00Z"},
+        ]
+        resident_rows = [
+            {"id": "pdk-1", "person": "Resident A", "date_time": "2026-12-04T14:00:00Z"},
+            {"id": 12, "user_name": "Duplicate"},
+        ]
+        merged = models.merge_access_logs(visitor_rows, resident_rows, limit=10)
+        self.assertEqual([r["id"] for r in merged], [12, "pdk-1", 10])
+        self.assertEqual(merged[0]["_source"], "household")
+        self.assertEqual(merged[1]["_source"], "resident_device")
+        self.assertEqual(models.classify_access_log_event(merged[0]), "visitor_entry")
+        self.assertEqual(models.classify_access_log_event(merged[1]), "resident_entry")
 
 
 if __name__ == "__main__":

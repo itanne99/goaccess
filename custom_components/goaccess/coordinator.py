@@ -42,8 +42,10 @@ from .models import (
     can_use_resident_amenity_control,
     classify_access_log_event,
     diff_new_access_logs,
+    extract_access_log_fields,
     filter_active_visitors,
     get_zoneinfo,
+    merge_access_logs,
     resolve_community_id,
 )
 
@@ -378,20 +380,43 @@ class GoAccessCoordinator(DataUpdateCoordinator[GoAccessData]):
                     )
 
                 access_logs: list[dict[str, Any]] = []
-                if self.enable_access_logs and not features.get("disable_resident_access_logs"):
-                    log_resp = await self._optional(
+                if self.enable_access_logs:
+                    visitor_resp = await self._optional(
                         self.client.async_get_household_access_logs(
                             hid,
                             page=1,
                             limit=ACCESS_LOG_PAGE_LIMIT,
-                            resident_endpoint=not is_admin,
+                            resident_endpoint=False,
                         ),
                         {"data": []},
                         f"access_logs:{hid}",
                     )
-                    raw_logs = log_resp.get("data")
-                    if isinstance(raw_logs, list):
-                        access_logs = [row for row in raw_logs if isinstance(row, dict)]
+                    visitor_rows = (
+                        visitor_resp.get("data")
+                        if isinstance(visitor_resp.get("data"), list)
+                        else []
+                    )
+
+                    resident_rows: list[Any] = []
+                    if not features.get("disable_resident_access_logs"):
+                        resident_resp = await self._optional(
+                            self.client.async_get_household_access_logs(
+                                hid,
+                                page=1,
+                                limit=ACCESS_LOG_PAGE_LIMIT,
+                                resident_endpoint=True,
+                            ),
+                            {"data": []},
+                            f"resident_access_logs:{hid}",
+                        )
+                        if isinstance(resident_resp.get("data"), list):
+                            resident_rows = resident_resp["data"]
+
+                    access_logs = merge_access_logs(
+                        visitor_rows,
+                        resident_rows,
+                        limit=ACCESS_LOG_PAGE_LIMIT,
+                    )
 
                 payments = await self._optional(
                     self.client.async_get_resident_payments(hid),
@@ -491,17 +516,30 @@ class GoAccessCoordinator(DataUpdateCoordinator[GoAccessData]):
         for row in new_rows:
             seen.add(access_log_unique_id(row))
             event_type = classify_access_log_event(row)
+            fields = extract_access_log_fields(row)
             payload = {
                 "household_id": household_id,
                 "household_name": household_name,
                 "event_type": event_type,
                 "log_id": row.get("id"),
-                "guest_name": row.get("guest_name") or row.get("visitor_name"),
-                "resident_name": row.get("resident_name"),
-                "gate_name": row.get("gate_name") or row.get("amenity_name"),
-                "license_plate": row.get("license_plate"),
+                "source": fields["source"],
+                "person": fields["person"],
+                "guest_name": (
+                    fields["person"]
+                    if event_type == "visitor_entry"
+                    else (row.get("guest_name") or row.get("visitor_name"))
+                ),
+                "resident_name": (
+                    fields["person"]
+                    if event_type == "resident_entry"
+                    else row.get("resident_name")
+                ),
+                "company": fields["company"],
+                "gate_name": fields["gate"],
+                "license_plate": fields["plate"],
+                "accessor_type": fields["accessor_type"],
                 "status": row.get("status"),
-                "created_at": row.get("created_at") or row.get("date_time"),
+                "created_at": fields["timestamp"],
             }
             self.hass.bus.async_fire(EVENT_ACCESS_LOG, payload)
             for listener in listeners:

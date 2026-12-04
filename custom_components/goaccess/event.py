@@ -20,9 +20,6 @@ async def async_setup_entry(
 ) -> None:
     """Set up GoAccess event entities for each household."""
     coordinator = entry.runtime_data
-    if coordinator.data.features.get("disable_resident_access_logs"):
-        return
-
     async_add_entities(
         [
             GoAccessEntryEventEntity(coordinator, household_id)
