@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -460,9 +460,28 @@ def extract_access_log_fields(log_entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def sanitize_access_log_summary(log_entry: dict[str, Any]) -> dict[str, Any]:
-    """Return a compact, PII-safe access log summary for entity attributes."""
+def sanitize_access_log_summary(
+    log_entry: dict[str, Any],
+    *,
+    compact: bool = False,
+) -> dict[str, Any]:
+    """Return a PII-safe access log summary for entity attributes."""
     fields = extract_access_log_fields(log_entry)
+    event_type = classify_access_log_event(log_entry)
+    if compact:
+        compact_payload = {
+            "id": log_entry.get("id"),
+            "person": fields["person"],
+            "driver_name": fields["driver_name"],
+            "company": fields["company"],
+            "gate": fields["gate"],
+            "plate": fields["plate"],
+            "event_type": event_type,
+            "status": log_entry.get("status"),
+            "created_at": fields["timestamp"],
+        }
+        return {k: v for k, v in compact_payload.items() if v is not None}
+
     return {
         "id": log_entry.get("id"),
         "person": fields["person"],
@@ -472,7 +491,7 @@ def sanitize_access_log_summary(log_entry: dict[str, Any]) -> dict[str, Any]:
         "plate": fields["plate"],
         "accessor_type": fields["accessor_type"],
         "access_type": _clean_str(log_entry.get("access_type")),
-        "event_type": classify_access_log_event(log_entry),
+        "event_type": event_type,
         "status": log_entry.get("status"),
         "created_at": fields["timestamp"],
         "source": fields["source"],
@@ -557,21 +576,61 @@ def merge_access_logs(
     return merged[:limit]
 
 
+def latest_log_timestamp(logs: list[dict[str, Any]] | None) -> datetime | None:
+    """Return the newest UTC timestamp across a list of access log rows."""
+    newest: datetime | None = None
+    for row in logs or []:
+        if not isinstance(row, dict):
+            continue
+        ts = parse_datetime(row.get("created_at") or row.get("date_time"))
+        if ts is None:
+            continue
+        ts_utc = ts.astimezone(UTC)
+        if newest is None or ts_utc > newest:
+            newest = ts_utc
+    return newest
+
+
 def diff_new_access_logs(
     seen_ids: set[str],
     current_logs: list[dict[str, Any]] | None,
+    *,
+    high_water_ts: datetime | None = None,
+    now: datetime | None = None,
+    max_age: timedelta | None = None,
+    skew_tolerance: timedelta = timedelta(minutes=2),
 ) -> list[dict[str, Any]]:
-    """Return unseen access logs ordered oldest-to-newest."""
-    unseen: list[dict[str, Any]] = []
-    for row in current_logs or []:
+    """Return unseen, recent access logs ordered oldest-to-newest."""
+    current_utc = (now or datetime.now(UTC)).astimezone(UTC)
+    hw_utc = high_water_ts.astimezone(UTC) if high_water_ts is not None else None
+    min_allowed: datetime | None = None
+    if hw_utc is not None:
+        min_allowed = hw_utc - skew_tolerance
+    if max_age is not None:
+        age_cutoff = current_utc - max_age
+        min_allowed = max(min_allowed, age_cutoff) if min_allowed is not None else age_cutoff
+
+    unseen: list[tuple[datetime, int, dict[str, Any]]] = []
+    min_dt = datetime.min.replace(tzinfo=UTC)
+    for idx, row in enumerate(current_logs or []):
         if not isinstance(row, dict):
             continue
         uid = access_log_unique_id(row)
-        if uid not in seen_ids:
-            unseen.append(row)
-    # API returns newest first; reverse so events fire chronologically.
-    unseen.reverse()
-    return unseen
+        if uid in seen_ids:
+            continue
+        row_ts = parse_datetime(row.get("created_at") or row.get("date_time"))
+        if row_ts is not None:
+            row_ts_utc = row_ts.astimezone(UTC)
+            if min_allowed is not None and row_ts_utc < min_allowed:
+                continue
+            sort_ts = row_ts_utc
+        else:
+            sort_ts = min_dt
+        # Preserve chronological order; for ties in newest-first input, higher index is older
+        unseen.append((sort_ts, -idx, row))
+
+    unseen.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in unseen]
 
 
 def normalize_calendar_items(

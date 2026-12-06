@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Coroutine
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 import logging
 import time
 from typing import Any, TypeVar
@@ -47,6 +47,7 @@ from .models import (
     extract_access_log_fields,
     filter_active_visitors,
     get_zoneinfo,
+    latest_log_timestamp,
     merge_access_logs,
     resolve_community_id,
 )
@@ -79,6 +80,9 @@ class GoAccessCoordinator(DataUpdateCoordinator[GoAccessData]):
         }
         self._seen_log_ids: dict[str, set[str]] = {}
         self._seeded_logs: set[str] = set()
+        self._visitor_logs_cache: dict[str, list[dict[str, Any]]] = {}
+        self._resident_logs_cache: dict[str, list[dict[str, Any]]] = {}
+        self._high_water_ts: dict[tuple[str, str], datetime] = {}
         self._access_pass_cache: dict[str, dict[str, Any]] = {}
         self._log_listeners: dict[str, list[Callable[[str, dict[str, Any]], None]]] = {}
         self.last_options: dict[str, Any] = dict(entry.options)
@@ -166,6 +170,43 @@ class GoAccessCoordinator(DataUpdateCoordinator[GoAccessData]):
         self._last_static_refresh = 0.0
         await self.async_request_refresh()
 
+    async def _async_fetch_source_logs(
+        self,
+        hid: str,
+        *,
+        resident_endpoint: bool,
+        cache: dict[str, list[dict[str, Any]]],
+        label: str,
+    ) -> list[dict[str, Any]]:
+        """Fetch logs for one source, retaining cached rows on transient errors."""
+        try:
+            resp = await self.client.async_get_household_access_logs(
+                hid,
+                page=1,
+                limit=ACCESS_LOG_PAGE_LIMIT,
+                resident_endpoint=resident_endpoint,
+            )
+        except GoAccessAuthError:
+            raise
+        except (GoAccessPermissionError, GoAccessNotFoundError) as err:
+            _LOGGER.debug("Skipping %s: %s", label, err)
+            cache[hid] = []
+            return []
+        except GoAccessApiError as err:
+            prev = cache.get(hid, [])
+            _LOGGER.debug(
+                "Transient error fetching %s; retaining %d cached rows: %s",
+                label,
+                len(prev),
+                err,
+            )
+            return prev
+
+        raw = resp.get("data") if isinstance(resp, dict) else None
+        rows = [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
+        cache[hid] = rows
+        return rows
+
     async def _async_fetch_household_logs(
         self,
         hid: str,
@@ -175,44 +216,27 @@ class GoAccessCoordinator(DataUpdateCoordinator[GoAccessData]):
         if not self.enable_access_logs:
             return []
 
-        visitor_coro = self._optional(
-            self.client.async_get_household_access_logs(
-                hid,
-                page=1,
-                limit=ACCESS_LOG_PAGE_LIMIT,
-                resident_endpoint=False,
-            ),
-            {"data": []},
-            f"access_logs:{hid}",
+        visitor_coro = self._async_fetch_source_logs(
+            hid,
+            resident_endpoint=False,
+            cache=self._visitor_logs_cache,
+            label=f"access_logs:{hid}",
         )
         if not features.get("disable_resident_access_logs"):
-            resident_coro = self._optional(
-                self.client.async_get_household_access_logs(
-                    hid,
-                    page=1,
-                    limit=ACCESS_LOG_PAGE_LIMIT,
-                    resident_endpoint=True,
-                ),
-                {"data": []},
-                f"resident_access_logs:{hid}",
+            resident_coro = self._async_fetch_source_logs(
+                hid,
+                resident_endpoint=True,
+                cache=self._resident_logs_cache,
+                label=f"resident_access_logs:{hid}",
             )
-            visitor_resp, resident_resp = await asyncio.gather(
+            visitor_rows, resident_rows = await asyncio.gather(
                 visitor_coro, resident_coro
             )
-            resident_rows = (
-                resident_resp.get("data")
-                if isinstance(resident_resp.get("data"), list)
-                else []
-            )
         else:
-            visitor_resp = await visitor_coro
+            visitor_rows = await visitor_coro
+            self._resident_logs_cache[hid] = []
             resident_rows = []
 
-        visitor_rows = (
-            visitor_resp.get("data")
-            if isinstance(visitor_resp.get("data"), list)
-            else []
-        )
         return merge_access_logs(
             visitor_rows,
             resident_rows,
@@ -617,19 +641,65 @@ class GoAccessCoordinator(DataUpdateCoordinator[GoAccessData]):
         household_name: str,
         access_logs: list[dict[str, Any]],
     ) -> None:
-        """Seed or diff household access logs and fire HA bus & EventEntity notifications."""
+        """Seed or diff per-source access logs and fire HA bus & EventEntity notifications."""
+        tagged_visitor = [
+            {**row, "_source": row.get("_source") or "household"}
+            for row in self._visitor_logs_cache.get(household_id, [])
+            if isinstance(row, dict)
+        ]
+        tagged_resident = [
+            {**row, "_source": row.get("_source") or "resident_device"}
+            for row in self._resident_logs_cache.get(household_id, [])
+            if isinstance(row, dict)
+        ]
+        if not tagged_visitor and not tagged_resident and access_logs:
+            tagged_visitor = [dict(row) for row in access_logs if isinstance(row, dict)]
+
+        now_utc = datetime.now(UTC)
         if household_id not in self._seeded_logs:
-            self._seen_log_ids[household_id] = {
-                access_log_unique_id(row) for row in access_logs
-            }
+            seeded: set[str] = set()
+            for source_name, source_rows in (
+                ("household", tagged_visitor),
+                ("resident_device", tagged_resident),
+            ):
+                for row in source_rows:
+                    seeded.add(access_log_unique_id(row))
+                self._high_water_ts[(household_id, source_name)] = (
+                    latest_log_timestamp(source_rows) or now_utc
+                )
+            self._seen_log_ids[household_id] = seeded
             self._seeded_logs.add(household_id)
             return
 
         seen = self._seen_log_ids.setdefault(household_id, set())
-        new_rows = diff_new_access_logs(seen, access_logs)
+        new_rows: list[dict[str, Any]] = []
+        for source_name, source_rows in (
+            ("household", tagged_visitor),
+            ("resident_device", tagged_resident),
+        ):
+            hw_key = (household_id, source_name)
+            source_new = diff_new_access_logs(
+                seen,
+                source_rows,
+                high_water_ts=self._high_water_ts.get(hw_key),
+                now=now_utc,
+                max_age=timedelta(minutes=15),
+            )
+            new_rows.extend(source_new)
+            for row in source_rows:
+                seen.add(access_log_unique_id(row))
+            latest_ts = latest_log_timestamp(source_rows)
+            if latest_ts is not None:
+                prev_hw = self._high_water_ts.get(hw_key)
+                if prev_hw is None or latest_ts > prev_hw:
+                    self._high_water_ts[hw_key] = latest_ts
+
         if not new_rows:
             return
 
+        new_rows.sort(
+            key=lambda row: latest_log_timestamp([row]) or datetime.min.replace(tzinfo=UTC)
+        )
         listeners = list(self._log_listeners.get(household_id, []))
         for row in new_rows:
             seen.add(access_log_unique_id(row))
@@ -664,8 +734,9 @@ class GoAccessCoordinator(DataUpdateCoordinator[GoAccessData]):
             for listener in listeners:
                 listener(event_type, payload)
 
-        # Bound seen ID cache size
+        # Bound seen ID cache size using both full source caches
         if len(seen) > 500:
             self._seen_log_ids[household_id] = {
-                access_log_unique_id(row) for row in access_logs
+                access_log_unique_id(row)
+                for row in [*tagged_visitor, *tagged_resident, *new_rows]
             }

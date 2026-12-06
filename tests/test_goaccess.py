@@ -659,6 +659,44 @@ class TestGoAccessModels(unittest.TestCase):
         self.assertNotIn("driver_license", summary)
         self.assertNotIn("photos", summary)
 
+        compact = models.sanitize_access_log_summary(raw_log, compact=True)
+        self.assertEqual(compact["person"], "Speed X Delivery")
+        self.assertNotIn("company", compact)
+        self.assertNotIn("visitor_id", compact)
+        self.assertNotIn("has_photo", compact)
+        self.assertNotIn("source", compact)
+
+    def test_diff_new_access_logs_high_water_and_max_age_guard(self) -> None:
+        now = datetime(2026, 12, 6, 19, 30, 0, tzinfo=UTC)
+        high_water = datetime(2026, 12, 6, 19, 25, 0, tzinfo=UTC)
+        seen = {"current-1"}
+        rows = [
+            {"id": "new-2", "created_at": "2026-12-06T19:29:45Z"},
+            {"id": "new-1", "created_at": "2026-12-06T19:26:10Z"},
+            {"id": "current-1", "created_at": "2026-12-06T19:25:00Z"},
+            # Ancient unseen row that would previously fire if pagination shifted
+            {"id": "pdk-old", "date_time": "2026-11-20T10:54:08.172Z"},
+        ]
+        new_rows = models.diff_new_access_logs(
+            seen,
+            rows,
+            high_water_ts=high_water,
+            now=now,
+            max_age=timedelta(minutes=15),
+        )
+        self.assertEqual([r["id"] for r in new_rows], ["new-1", "new-2"])
+
+    def test_latest_log_timestamp(self) -> None:
+        rows = [
+            {"id": 1, "date_time": "2026-12-04T01:30:51.111Z"},
+            {"id": 2, "created_at": "2026-12-05T22:46:56.365Z"},
+        ]
+        self.assertEqual(
+            models.latest_log_timestamp(rows),
+            datetime(2026, 12, 5, 22, 46, 56, 365000, tzinfo=UTC),
+        )
+        self.assertIsNone(models.latest_log_timestamp([]))
+
 
 if __name__ == "__main__":
     unittest.main()

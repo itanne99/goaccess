@@ -61,29 +61,31 @@ def _last_access_attrs(hh: HouseholdSnapshot) -> dict[str, Any]:
     return {
         "latest_log": sanitize_access_log_summary(hh.access_logs[0]),
         "recent_logs": [
-            sanitize_access_log_summary(row) for row in hh.access_logs[:15]
+            sanitize_access_log_summary(row, compact=True)
+            for row in hh.access_logs[:10]
         ],
     }
 
 
 def _active_visitors_attrs(hh: HouseholdSnapshot) -> dict[str, Any]:
+    visitors_out: list[dict[str, Any]] = []
+    for v in hh.active_visitors[:25]:
+        entry: dict[str, Any] = {
+            "id": v.get("id"),
+            "name": (str(v.get("name") or "").strip() or None),
+            "type": v.get("visitor_type_name") or v.get("type"),
+            "validity": v.get("validity")
+            or ("Temporary" if v.get("end_date") else "Permanent"),
+        }
+        for opt_key in ("license_plate", "pin", "start_date", "end_date"):
+            if v.get(opt_key) is not None:
+                entry[opt_key] = v.get(opt_key)
+        if v.get("id") is not None:
+            entry["pass_url"] = visitor_public_pass_url(v["id"])
+        visitors_out.append({k: val for k, val in entry.items() if val is not None})
     return {
         "total_visitors": len(hh.visitors),
-        "visitors": [
-            {
-                "id": v.get("id"),
-                "name": (str(v.get("name") or "").strip() or None),
-                "type": v.get("visitor_type_name") or v.get("type"),
-                "validity": v.get("validity")
-                or ("Temporary" if v.get("end_date") else "Permanent"),
-                "license_plate": v.get("license_plate"),
-                "pin": v.get("pin"),
-                "start_date": v.get("start_date"),
-                "end_date": v.get("end_date"),
-                "pass_url": visitor_public_pass_url(v["id"]) if v.get("id") is not None else None,
-            }
-            for v in hh.active_visitors[:25]
-        ],
+        "visitors": visitors_out,
     }
 
 
