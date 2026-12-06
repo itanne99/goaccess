@@ -58,7 +58,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoAccessConfigEntry) -> 
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: GoAccessConfigEntry) -> None:
-    """Reload entry when options change."""
+    """Reload entry only when options actually change (ignore token-rotation data writes)."""
+    coordinator = getattr(entry, "runtime_data", None)
+    if coordinator is not None:
+        current_options = dict(entry.options)
+        if current_options == coordinator.last_options:
+            return
+        coordinator.last_options = current_options
     await hass.config_entries.async_reload(entry.entry_id)
 
 

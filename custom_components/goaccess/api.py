@@ -91,6 +91,7 @@ class GoAccessClient:
         self._supabase_key = supabase_key
         self._backend_url = backend_url.rstrip("/")
         self._refresh_lock = asyncio.Lock()
+        self._retry_delay = 1.5
 
     @property
     def user_id(self) -> str | None:
@@ -154,6 +155,7 @@ class GoAccessClient:
         *,
         json_body: dict[str, Any] | None = None,
         params: dict[str, str] | None = None,
+        retry_on_transient: bool = False,
     ) -> dict[str, Any]:
         url = f"{self._supabase_url}/{path.lstrip('/')}"
         if params:
@@ -176,6 +178,16 @@ class GoAccessClient:
                 if not isinstance(data, dict):
                     data = {}
                 if resp.status >= 500:
+                    if retry_on_transient:
+                        if self._retry_delay > 0:
+                            await asyncio.sleep(self._retry_delay)
+                        return await self._auth_request(
+                            method,
+                            path,
+                            json_body=json_body,
+                            params=params,
+                            retry_on_transient=False,
+                        )
                     raise GoAccessConnectionError(
                         f"Supabase auth server error ({resp.status})",
                         status=resp.status,
@@ -195,6 +207,16 @@ class GoAccessClient:
                     )
                 return data
         except (aiohttp.ClientError, TimeoutError) as err:
+            if retry_on_transient:
+                if self._retry_delay > 0:
+                    await asyncio.sleep(self._retry_delay)
+                return await self._auth_request(
+                    method,
+                    path,
+                    json_body=json_body,
+                    params=params,
+                    retry_on_transient=False,
+                )
             raise GoAccessConnectionError(f"Network error contacting GoAccess auth: {err}") from err
 
     async def async_login_password(self, email: str, password: str) -> GoAccessToken:
@@ -250,6 +272,7 @@ class GoAccessClient:
                 "auth/v1/token",
                 params={"grant_type": "refresh_token"},
                 json_body={"refresh_token": self._refresh_token},
+                retry_on_transient=True,
             )
             return self._apply_token_payload(data)
 
@@ -311,6 +334,7 @@ class GoAccessClient:
         unwrap_data: bool = True,
         unwrap_inner: bool = True,
         retry_on_auth: bool = True,
+        retry_on_transient: bool = True,
     ) -> Any:
         token = await self._ensure_access_token()
         clean_path = path.lstrip("/")
@@ -376,6 +400,20 @@ class GoAccessClient:
                     if resp.status == 404:
                         raise GoAccessNotFoundError(message, code=code, status=resp.status)
                     if resp.status >= 500:
+                        if method == "GET" and retry_on_transient:
+                            if self._retry_delay > 0:
+                                await asyncio.sleep(self._retry_delay)
+                            return await self._request(
+                                method,
+                                path,
+                                json_body=json_body,
+                                params=params,
+                                community_id=community_id,
+                                unwrap_data=unwrap_data,
+                                unwrap_inner=unwrap_inner,
+                                retry_on_auth=retry_on_auth,
+                                retry_on_transient=False,
+                            )
                         raise GoAccessConnectionError(message, code=code, status=resp.status)
                     raise GoAccessApiError(message, code=code, status=resp.status)
 
@@ -387,6 +425,20 @@ class GoAccessClient:
                     return self._unwrap_inner(result) if unwrap_inner else result
                 return body
         except (aiohttp.ClientError, TimeoutError) as err:
+            if method == "GET" and retry_on_transient:
+                if self._retry_delay > 0:
+                    await asyncio.sleep(self._retry_delay)
+                return await self._request(
+                    method,
+                    path,
+                    json_body=json_body,
+                    params=params,
+                    community_id=community_id,
+                    unwrap_data=unwrap_data,
+                    unwrap_inner=unwrap_inner,
+                    retry_on_auth=retry_on_auth,
+                    retry_on_transient=False,
+                )
             raise GoAccessConnectionError(f"Network error contacting GoAccess: {err}") from err
 
     # ------------------------------------------------------------------

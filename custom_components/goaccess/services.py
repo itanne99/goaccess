@@ -156,7 +156,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             created = await coord.client.async_create_visitor(payload)
         except GoAccessApiError as err:
             raise HomeAssistantError(f"Failed to create visitor: {err}") from err
-        await coord.async_request_refresh()
+        await coord.async_force_full_refresh()
         vid = created.get("id") if isinstance(created, dict) else None
         return {
             "visitor": created,
@@ -185,7 +185,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             res = await coord.client.async_update_visitor(visitor_id, payload)
         except GoAccessApiError as err:
             raise HomeAssistantError(f"Failed to update visitor {visitor_id}: {err}") from err
-        await coord.async_request_refresh()
+        await coord.async_force_full_refresh()
         return {"visitor_id": visitor_id, "result": res}
 
     async def handle_remove_visitor(call: ServiceCall) -> None:
@@ -195,7 +195,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             await coord.client.async_archive_visitor(visitor_id)
         except GoAccessApiError as err:
             raise HomeAssistantError(f"Failed to remove visitor {visitor_id}: {err}") from err
-        await coord.async_request_refresh()
+        await coord.async_force_full_refresh()
 
     async def handle_get_visitor_pass(call: ServiceCall) -> ServiceResponse:
         coord = _get_coordinator(hass, call.data.get("entry_id"))
@@ -229,7 +229,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             res = await coord.client.async_create_safelist(payload)
         except GoAccessApiError as err:
             raise HomeAssistantError(f"Failed to add safelist entry: {err}") from err
-        await coord.async_request_refresh()
+        await coord.async_force_full_refresh()
         return {"safelist": res}
 
     async def handle_add_household_event(call: ServiceCall) -> ServiceResponse:
@@ -251,7 +251,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             res = await coord.client.async_create_household_event(payload)
         except GoAccessApiError as err:
             raise HomeAssistantError(f"Failed to create household event: {err}") from err
-        await coord.async_request_refresh()
+        await coord.async_force_full_refresh()
         return {"event": res}
 
     async def handle_upload_event_visitors(call: ServiceCall) -> ServiceResponse:
@@ -262,7 +262,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             res = await coord.client.async_upload_event_visitors(event_id, visitors)
         except GoAccessApiError as err:
             raise HomeAssistantError(f"Failed to upload event visitors: {err}") from err
-        await coord.async_request_refresh()
+        await coord.async_force_full_refresh()
         return {"event_id": event_id, "result": res}
 
     async def handle_create_service_request(call: ServiceCall) -> ServiceResponse:
@@ -278,7 +278,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             res = await coord.client.async_create_service_request(payload)
         except GoAccessApiError as err:
             raise HomeAssistantError(f"Failed to create service request: {err}") from err
-        await coord.async_request_refresh()
+        await coord.async_force_full_refresh()
         return {"service_request": res}
 
     async def handle_create_homewatch(call: ServiceCall) -> ServiceResponse:
@@ -296,7 +296,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             )
         except GoAccessApiError as err:
             raise HomeAssistantError(f"Failed to create homewatch notice: {err}") from err
-        await coord.async_request_refresh()
+        await coord.async_force_full_refresh()
         return {"homewatch": res}
 
     async def handle_book_amenity(call: ServiceCall) -> ServiceResponse:
@@ -316,7 +316,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             res = await coord.client.async_create_amenity_booking(payload)
         except GoAccessApiError as err:
             raise HomeAssistantError(f"Failed to book amenity: {err}") from err
-        await coord.async_request_refresh()
+        await coord.async_force_full_refresh()
         return {"booking": res}
 
     async def handle_get_access_logs(call: ServiceCall) -> ServiceResponse:
@@ -341,7 +341,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_refresh(call: ServiceCall) -> None:
         coord = _get_coordinator(hass, call.data.get("entry_id"))
-        await coord.async_request_refresh()
+        await coord.async_force_full_refresh()
 
     hass.services.async_register(
         DOMAIN,

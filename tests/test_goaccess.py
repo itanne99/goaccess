@@ -324,6 +324,57 @@ class TestGoAccessAuthAndClient(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("/resident", log_url)
         self.assertIn("include_total=1", log_url)
 
+    async def test_transient_503_retries_get_and_refresh_only(self) -> None:
+        session = _FakeSession(
+            [
+                _FakeResponse(503, {"message": "Service Unavailable"}),
+                _FakeResponse(200, {"data": [{"id": "v1"}]}),
+                _FakeResponse(503, {"message": "Service Unavailable"}),
+            ]
+        )
+        client = api.GoAccessClient(
+            session=session,  # type: ignore[arg-type]
+            refresh_token="rt",
+            access_token="jwt",
+            expires_at=time.time() + 3600,
+            community_id="1",
+        )
+        client._retry_delay = 0.0
+
+        visitors = await client.async_get_visitors()
+        self.assertEqual(visitors, [{"id": "v1"}])
+        self.assertEqual(len(session.calls), 2)
+
+        with self.assertRaises(api.GoAccessConnectionError):
+            await client.async_create_visitor({"name": "No Retry"})
+        self.assertEqual(len(session.calls), 3)
+
+    async def test_transient_503_retries_token_refresh(self) -> None:
+        session = _FakeSession(
+            [
+                _FakeResponse(503, {"message": "Upstream error"}),
+                _FakeResponse(
+                    200,
+                    {
+                        "access_token": "jwt-ok",
+                        "refresh_token": "rt-ok",
+                        "expires_in": 3600,
+                        "user": {"id": "u1"},
+                    },
+                ),
+            ]
+        )
+        client = api.GoAccessClient(
+            session=session,  # type: ignore[arg-type]
+            refresh_token="rt-old",
+            access_token=None,
+            expires_at=0.0,
+        )
+        client._retry_delay = 0.0
+        token = await client.async_refresh_session(force=True)
+        self.assertEqual(token.access_token, "jwt-ok")
+        self.assertEqual(len(session.calls), 2)
+
 
 class TestGoAccessModels(unittest.TestCase):
     """Test feature-gating, visitor filtering, log diffing, and calendar normalization."""
@@ -574,6 +625,39 @@ class TestGoAccessModels(unittest.TestCase):
         self.assertEqual(merged[1]["_source"], "resident_device")
         self.assertEqual(models.classify_access_log_event(merged[0]), "visitor_entry")
         self.assertEqual(models.classify_access_log_event(merged[1]), "resident_entry")
+
+    def test_sanitize_access_log_summary_strips_pii(self) -> None:
+        raw_log = {
+            "id": "9152626",
+            "created_at": "2026-12-05T22:46:56.365Z",
+            "user_name": "Speed X Delivery ",
+            "driver_name": "THOMAS ANTHONY RUSSO",
+            "vehicle": "FFRA05",
+            "access_type": "manual",
+            "accessor_type": "Vendor",
+            "status": "granted",
+            "gate_name": "South Gate",
+            "visitor_id": "738ffa4f-d94c-47e0-8d2b-8657e602d317",
+            "driver_license": "R200821601870",
+            "dl_info": {
+                "name": "THOMAS ANTHONY RUSSO",
+                "address": "501 THREE ISLANDS BLVD",
+                "dateOfBirth": "05/27/1960",
+                "driverLicense": "R200821601870",
+            },
+            "photos": [{"cameraUrl": "https://96.91.118.114/public/image/test.jpg"}],
+            "_source": "household",
+        }
+        summary = models.sanitize_access_log_summary(raw_log)
+        self.assertEqual(summary["person"], "Speed X Delivery")
+        self.assertEqual(summary["driver_name"], "THOMAS ANTHONY RUSSO")
+        self.assertEqual(summary["gate"], "South Gate")
+        self.assertEqual(summary["plate"], "FFRA05")
+        self.assertEqual(summary["event_type"], "visitor_entry")
+        self.assertTrue(summary["has_photo"])
+        self.assertNotIn("dl_info", summary)
+        self.assertNotIn("driver_license", summary)
+        self.assertNotIn("photos", summary)
 
 
 if __name__ == "__main__":

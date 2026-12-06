@@ -5,7 +5,7 @@ from __future__ import annotations
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import APP_ORIGIN, DOMAIN
 from .coordinator import GoAccessCoordinator
 from .models import HouseholdSnapshot
 
@@ -23,6 +23,7 @@ class GoAccessHubEntity(CoordinatorEntity[GoAccessCoordinator]):
             name=coordinator.data.community_name,
             manufacturer="GoAccess",
             model="Community Access Control",
+            configuration_url=APP_ORIGIN,
             entry_type=DeviceEntryType.SERVICE,
         )
 

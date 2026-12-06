@@ -6,7 +6,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
+from homeassistant.components.sensor import (
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -15,8 +19,8 @@ from .entity import GoAccessHouseholdEntity, GoAccessHubEntity
 from .models import (
     GoAccessData,
     HouseholdSnapshot,
-    classify_access_log_event,
     extract_access_log_fields,
+    sanitize_access_log_summary,
     visitor_public_pass_url,
 )
 
@@ -54,26 +58,11 @@ def _last_access_value(hh: HouseholdSnapshot) -> str | None:
 def _last_access_attrs(hh: HouseholdSnapshot) -> dict[str, Any]:
     if not hh.access_logs:
         return {"recent_logs": []}
-    latest = hh.access_logs[0]
-    recent: list[dict[str, Any]] = []
-    for row in hh.access_logs[:15]:
-        fields = extract_access_log_fields(row)
-        recent.append(
-            {
-                "id": row.get("id"),
-                "person": fields["person"],
-                "company": fields["company"],
-                "gate": fields["gate"],
-                "plate": fields["plate"],
-                "event_type": classify_access_log_event(row),
-                "status": row.get("status"),
-                "created_at": fields["timestamp"],
-                "source": fields["source"],
-            }
-        )
     return {
-        "latest_log": latest,
-        "recent_logs": recent,
+        "latest_log": sanitize_access_log_summary(hh.access_logs[0]),
+        "recent_logs": [
+            sanitize_access_log_summary(row) for row in hh.access_logs[:15]
+        ],
     }
 
 
@@ -83,9 +72,10 @@ def _active_visitors_attrs(hh: HouseholdSnapshot) -> dict[str, Any]:
         "visitors": [
             {
                 "id": v.get("id"),
-                "name": v.get("name"),
+                "name": (str(v.get("name") or "").strip() or None),
                 "type": v.get("visitor_type_name") or v.get("type"),
-                "validity": v.get("validity"),
+                "validity": v.get("validity")
+                or ("Temporary" if v.get("end_date") else "Permanent"),
                 "license_plate": v.get("license_plate"),
                 "pin": v.get("pin"),
                 "start_date": v.get("start_date"),
@@ -111,6 +101,7 @@ HOUSEHOLD_SENSORS: tuple[HouseholdSensorDescription, ...] = (
         key="active_visitors",
         translation_key="active_visitors",
         native_unit_of_measurement="visitors",
+        state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda hh: len(hh.active_visitors),
         attrs_fn=_active_visitors_attrs,
     ),
@@ -124,6 +115,7 @@ HOUSEHOLD_SENSORS: tuple[HouseholdSensorDescription, ...] = (
         key="vehicles",
         translation_key="vehicles",
         native_unit_of_measurement="vehicles",
+        state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda hh: len(hh.vehicles),
         attrs_fn=lambda hh: {
             "vehicles": [
@@ -143,6 +135,7 @@ HOUSEHOLD_SENSORS: tuple[HouseholdSensorDescription, ...] = (
         key="household_events",
         translation_key="household_events",
         native_unit_of_measurement="events",
+        state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda hh: len([e for e in hh.household_events if not e.get("archive")]),
         attrs_fn=lambda hh: {
             "events": [
@@ -161,6 +154,7 @@ HOUSEHOLD_SENSORS: tuple[HouseholdSensorDescription, ...] = (
         key="safelists",
         translation_key="safelists",
         native_unit_of_measurement="entries",
+        state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda hh: len(hh.safelists),
         attrs_fn=lambda hh: {
             "safelists": [
@@ -179,6 +173,7 @@ HOUSEHOLD_SENSORS: tuple[HouseholdSensorDescription, ...] = (
         key="pets",
         translation_key="pets",
         native_unit_of_measurement="pets",
+        state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda hh: len(hh.pets),
         attrs_fn=lambda hh: {
             "pets": [
@@ -197,6 +192,7 @@ HOUSEHOLD_SENSORS: tuple[HouseholdSensorDescription, ...] = (
         key="unpaid_citations",
         translation_key="unpaid_citations",
         native_unit_of_measurement="citations",
+        state_class=SensorStateClass.MEASUREMENT,
         value_fn=_unpaid_citations_count,
         attrs_fn=lambda hh: {
             "citations": [
@@ -228,6 +224,7 @@ HUB_SENSORS: tuple[HubSensorDescription, ...] = (
         key="open_service_requests",
         translation_key="open_service_requests",
         native_unit_of_measurement="requests",
+        state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda d: len(
             [
                 r
@@ -253,6 +250,7 @@ HUB_SENSORS: tuple[HubSensorDescription, ...] = (
         key="community_posts",
         translation_key="community_posts",
         native_unit_of_measurement="posts",
+        state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda d: len(d.posts),
         attrs_fn=lambda d: {
             "posts": [
@@ -271,6 +269,7 @@ HUB_SENSORS: tuple[HubSensorDescription, ...] = (
         key="amenity_bookings",
         translation_key="amenity_bookings",
         native_unit_of_measurement="bookings",
+        state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda d: len(
             [
                 b
@@ -298,6 +297,7 @@ HUB_SENSORS: tuple[HubSensorDescription, ...] = (
         key="onsite_vehicles",
         translation_key="onsite_vehicles",
         native_unit_of_measurement="vehicles",
+        state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda d: len(d.onsite_vehicles),
         attrs_fn=lambda d: {
             "vehicles": [

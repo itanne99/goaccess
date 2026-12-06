@@ -129,4 +129,4 @@ class GoAccessSyncButton(GoAccessHubEntity, ButtonEntity):
         self._attr_unique_id = f"goaccess_{coordinator.data.community_id}_sync_now"
 
     async def async_press(self) -> None:
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_force_full_refresh()

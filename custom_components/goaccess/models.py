@@ -450,12 +450,34 @@ def extract_access_log_fields(log_entry: dict[str, Any]) -> dict[str, Any]:
     timestamp = log_entry.get("created_at") or log_entry.get("date_time")
     return {
         "person": person,
+        "driver_name": _clean_str(log_entry.get("driver_name")),
         "company": company,
         "gate": gate,
         "plate": plate,
         "timestamp": timestamp,
         "accessor_type": _clean_str(log_entry.get("accessor_type")),
         "source": _clean_str(log_entry.get("_source")),
+    }
+
+
+def sanitize_access_log_summary(log_entry: dict[str, Any]) -> dict[str, Any]:
+    """Return a compact, PII-safe access log summary for entity attributes."""
+    fields = extract_access_log_fields(log_entry)
+    return {
+        "id": log_entry.get("id"),
+        "person": fields["person"],
+        "driver_name": fields["driver_name"],
+        "company": fields["company"],
+        "gate": fields["gate"],
+        "plate": fields["plate"],
+        "accessor_type": fields["accessor_type"],
+        "access_type": _clean_str(log_entry.get("access_type")),
+        "event_type": classify_access_log_event(log_entry),
+        "status": log_entry.get("status"),
+        "created_at": fields["timestamp"],
+        "source": fields["source"],
+        "visitor_id": log_entry.get("visitor_id"),
+        "has_photo": bool(log_entry.get("photos")),
     }
 
 
