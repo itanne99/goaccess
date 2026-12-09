@@ -4,11 +4,22 @@ from __future__ import annotations
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import aiohttp_client, config_validation as cv
+from homeassistant.helpers import (
+    aiohttp_client,
+    config_validation as cv,
+    device_registry as dr,
+)
+from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.typing import ConfigType
 
 from .api import GoAccessClient
-from .const import CONF_COMMUNITY_ID, CONF_REFRESH_TOKEN, CONF_USER_ID, DOMAIN
+from .const import (
+    APP_ORIGIN,
+    CONF_COMMUNITY_ID,
+    CONF_REFRESH_TOKEN,
+    CONF_USER_ID,
+    DOMAIN,
+)
 from .coordinator import GoAccessConfigEntry, GoAccessCoordinator
 from .services import async_register_services
 
@@ -50,6 +61,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoAccessConfigEntry) -> 
     )
     coordinator = GoAccessCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
+
+    # Register the community hub device upfront so household entities can resolve via_device_id.
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, f"community_{coordinator.data.community_id}")},
+        name=coordinator.data.community_name,
+        manufacturer="GoAccess",
+        model="Community Access Control",
+        configuration_url=APP_ORIGIN,
+        entry_type=DeviceEntryType.SERVICE,
+    )
 
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
