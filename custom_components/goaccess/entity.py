@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -48,7 +49,11 @@ class GoAccessHouseholdEntity(CoordinatorEntity[GoAccessCoordinator]):
             name=hh_name,
             manufacturer="GoAccess",
             model="Resident Household" if not (household and household.is_tenant) else "Tenant Household",
-            via_device=(DOMAIN, f"community_{community_id}"),
+            via_device_id=dr.async_get_device_id_by_identifier(
+                coordinator.hass,
+                (DOMAIN, f"community_{community_id}"),
+                config_entry_id=coordinator.config_entry.entry_id,
+            ),
         )
 
     @property
