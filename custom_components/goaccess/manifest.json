@@ -1,11 +1,12 @@
 {
   "domain": "goaccess",
   "name": "GoAccess",
-  "codeowners": [],
+  "codeowners": ["@itanne99"],
   "config_flow": true,
-  "documentation": "https://github.com/IdoTanne/goaccess",
+  "documentation": "https://github.com/itanne99/goaccess",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/itanne99/goaccess/issues",
   "requirements": [],
   "version": "0.1.0"
 }
