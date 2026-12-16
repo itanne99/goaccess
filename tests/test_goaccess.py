@@ -375,6 +375,27 @@ class TestGoAccessAuthAndClient(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(token.access_token, "jwt-ok")
         self.assertEqual(len(session.calls), 2)
 
+    async def test_get_resident_directory(self) -> None:
+        session = _FakeSession(
+            [
+                _FakeResponse(
+                    200,
+                    {"data": [{"id": "r1", "name": "Alice Smith", "address": "101 Oak"}]},
+                )
+            ]
+        )
+        client = api.GoAccessClient(
+            session=session,  # type: ignore[arg-type]
+            refresh_token="rt",
+            access_token="jwt",
+            expires_at=time.time() + 3600,
+            community_id="51",
+        )
+        residents = await client.async_get_resident_directory()
+        self.assertEqual(len(residents), 1)
+        self.assertEqual(residents[0]["name"], "Alice Smith")
+        self.assertIn("api/v1/residents?community_id=51", session.calls[0]["url"])
+
 
 class TestGoAccessModels(unittest.TestCase):
     """Test feature-gating, visitor filtering, log diffing, and calendar normalization."""

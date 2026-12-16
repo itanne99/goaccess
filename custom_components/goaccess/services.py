@@ -339,6 +339,35 @@ async def async_register_services(hass: HomeAssistant) -> None:
             "total_items": res.get("total_items"),
         }
 
+    async def handle_search_resident_directory(call: ServiceCall) -> ServiceResponse:
+        coord = _get_coordinator(hass, call.data.get("entry_id"))
+        query = str(call.data.get("query") or "").strip().lower()
+        limit = int(call.data.get("limit", 25))
+        try:
+            residents = await coord.client.async_get_resident_directory(
+                coord.data.community_id
+            )
+        except GoAccessApiError as err:
+            raise HomeAssistantError(
+                f"Failed to fetch resident directory: {err}"
+            ) from err
+
+        if query:
+            matches = [
+                r
+                for r in residents
+                if any(
+                    query in str(r.get(k) or "").lower()
+                    for k in ("name", "address", "lot_number", "email", "phone")
+                )
+            ]
+        else:
+            matches = list(residents)
+        return {
+            "residents": matches[:limit],
+            "count": len(matches),
+        }
+
     async def handle_refresh(call: ServiceCall) -> None:
         coord = _get_coordinator(hass, call.data.get("entry_id"))
         await coord.async_force_full_refresh()
@@ -530,6 +559,21 @@ async def async_register_services(hass: HomeAssistant) -> None:
                 vol.Optional("entry_id"): cv.string,
                 vol.Optional("household_id"): cv.string,
                 vol.Optional("page", default=1): cv.positive_int,
+                vol.Optional("limit", default=25): vol.All(
+                    vol.Coerce(int), vol.Range(min=1, max=100)
+                ),
+            }
+        ),
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "search_resident_directory",
+        handle_search_resident_directory,
+        schema=vol.Schema(
+            {
+                vol.Optional("entry_id"): cv.string,
+                vol.Optional("query"): cv.string,
                 vol.Optional("limit", default=25): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=100)
                 ),
