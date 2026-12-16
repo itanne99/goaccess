@@ -368,6 +368,15 @@
       "fields": {
         "entry_id": { "name": "Config entry ID" }
       }
+    },
+    "search_resident_directory": {
+      "name": "Search resident directory",
+      "description": "Search community residents by name, address, lot, email, or phone.",
+      "fields": {
+        "entry_id": { "name": "Config entry ID" },
+        "query": { "name": "Search query" },
+        "limit": { "name": "Limit" }
+      }
     }
   }
 }
