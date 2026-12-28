@@ -1,6 +1,7 @@
 # GoAccess for Home Assistant
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=itanne99&repository=goaccess&category=integration)
 
 Home Assistant custom integration for **GoAccess** (`com.goaccesscontrol.adminapp2` / `app.goaccesscontrol.com`) — community gate access control, visitor pass management, access logs, homewatch, safelists, amenity bookings, and community calendars.
 
