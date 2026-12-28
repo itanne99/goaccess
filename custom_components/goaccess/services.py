@@ -345,7 +345,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
         limit = int(call.data.get("limit", 25))
         try:
             residents = await coord.client.async_get_resident_directory(
-                coord.data.community_id
+                coord.data.community_id if coord.data else None
             )
         except GoAccessApiError as err:
             raise HomeAssistantError(

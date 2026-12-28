@@ -56,6 +56,7 @@ In the integration's **Configure** dialog you can adjust:
 - `goaccess.create_homewatch`: Register an out-of-town / homewatch notice.
 - `goaccess.book_amenity`: Book an amenity time slot.
 - `goaccess.get_access_logs`: Fetch paginated household access logs (response action).
+- `goaccess.search_resident_directory`: Search community residents by name, address, lot, email, or phone (response action).
 - `goaccess.refresh`: Trigger an immediate poll.
 
 ### Example Automation: Notify on Guest Arrival
